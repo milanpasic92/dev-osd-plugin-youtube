@@ -180,21 +180,49 @@
 
   function classifyError(httpStatus, payload) {
     var error = payload && payload.error && typeof payload.error === 'object' ? payload.error : {};
-    var rawReason = '';
-    if (Array.isArray(error.errors) && error.errors.length > 0 && error.errors[0] && typeof error.errors[0].reason === 'string') {
-      rawReason = error.errors[0].reason;
-    }
-    if (!rawReason && Array.isArray(error.details)) {
-      for (var i = 0; i < error.details.length; i++) {
-        var detail = error.details[i];
-        if (detail && typeof detail.reason === 'string' && detail.reason) {
-          rawReason = detail.reason;
-          break;
+    // Google APIs can return a generic `badRequest` in errors[0].reason while the
+    // real reason (e.g. API_KEY_INVALID) is in details[].reason. Collect both and
+    // prefer any reason we have an explicit mapping for.
+    var reasons = [];
+    if (Array.isArray(error.errors)) {
+      for (var i = 0; i < error.errors.length; i++) {
+        if (error.errors[i] && typeof error.errors[i].reason === 'string' && error.errors[i].reason) {
+          reasons.push(error.errors[i].reason);
         }
       }
     }
-    if (!rawReason && typeof error.status === 'string') rawReason = error.status;
-    var canonical = REASON_ALIASES[rawReason] || '';
+    if (Array.isArray(error.details)) {
+      for (var j = 0; j < error.details.length; j++) {
+        if (error.details[j] && typeof error.details[j].reason === 'string' && error.details[j].reason) {
+          reasons.push(error.details[j].reason);
+        }
+      }
+    }
+    if (typeof error.status === 'string' && error.status) reasons.push(error.status);
+    var rawReason = reasons.length > 0 ? reasons[0] : '';
+    var canonical = '';
+    var fallbackRaw = '';
+    var fallbackCanonical = '';
+    for (var k = 0; k < reasons.length; k++) {
+      var mapped = REASON_ALIASES[reasons[k]] || '';
+      if (!mapped) continue;
+      // Generic HTTP-level reasons are only used when no specific reason exists
+      // (Google returns badRequest in errors[] and API_KEY_INVALID in details[]).
+      if (mapped === 'badRequest' || mapped === 'forbidden') {
+        if (!fallbackCanonical) {
+          fallbackCanonical = mapped;
+          fallbackRaw = reasons[k];
+        }
+        continue;
+      }
+      rawReason = reasons[k];
+      canonical = mapped;
+      break;
+    }
+    if (!canonical && fallbackCanonical) {
+      rawReason = fallbackRaw;
+      canonical = fallbackCanonical;
+    }
     if (!canonical) {
       if (httpStatus === 400) canonical = 'badRequest';
       else if (httpStatus === 403) canonical = 'forbidden';
