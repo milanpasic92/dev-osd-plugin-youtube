@@ -82,7 +82,8 @@ key.
 - **Search:** submit-only (no typeahead) using `search.list` with `part=snippet`, `type=video`,
   `q`, `maxResults` from settings (default 10, range 5–25), `videoEmbeddable=true`, `safeSearch`,
   `order=relevance`, and optional `regionCode`. Results show thumbnail, title and channel. Click a
-  result to play it immediately and add it to the queue. **Load more** uses `nextPageToken` and
+  result to play it immediately and add it to the queue. **Load more** paginates the last
+  submitted query (the search box is reset to that query) using `nextPageToken` and
   costs one more search-bucket call. Identical queries are cached 24 h in host storage; API data
   is kept at most 30 days.
 - **Queue:** own queue persisted in host bridge storage (`yt.state.v1`). Play/pause, next/prev,
@@ -124,7 +125,7 @@ the manifest `settings` array is empty so there is no duplicate host-rendered fo
 | `resultsPerPage` | 5–25 | `10` | `search.list` `maxResults` |
 | `safeSearch` | `none` / `moderate` / `strict` | `moderate` | `search.list` `safeSearch` |
 | `regionCode` | `auto` or 2-letter code (`RS`, `US`, …) | `auto` | `auto` omits `regionCode` and lets YouTube infer from the network |
-| `autoplayNext` | boolean | `true` | auto-advance to the next queue item when a video ends while the OSD is visible |
+| `autoplayNext` | boolean | `true` | auto-advance to the next queue item when a video ends while the OSD is visible; when off, ▶ after the end replays the current video and ⏭ advances to the next item |
 | `pauseOnCollapse` | boolean | `false` | if on, pause playback when WebView2 reports the page hidden/collapsed |
 | `historySize` | 10–100 | `50` | played-item metadata kept to filter “More from” |
 

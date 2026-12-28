@@ -87,7 +87,7 @@
     } catch (err) {
       els.keyStatus.textContent = 'Unavailable';
       els.keyStatus.className = 'status-pill warn';
-      els.btnClearKey.disabled = false;
+      els.btnClearKey.disabled = true;
       showNotice(els.keyNotice, 'Could not read API key status: ' + errCode(err), 'crit');
       logError('secret.get failed: ' + errCode(err));
     }

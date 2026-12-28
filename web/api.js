@@ -289,7 +289,7 @@
     return payload;
   }
 
-  async function hashString(text) {
+  function hashString(text) {
     var h1 = 0x811c9dc5;
     var h2 = 0x9e3779b9;
     for (var i = 0; i < text.length; i++) {
@@ -329,7 +329,7 @@
       params.order,
       pageToken || 'page1'
     ].join('|');
-    var cacheKey = 'yt.cache.search.' + await hashString(hashInput);
+    var cacheKey = 'yt.cache.search.' + hashString(hashInput);
     var cached = await store.cacheGet(cacheKey);
     if (cached && Array.isArray(cached.items)) {
       return {
@@ -460,7 +460,7 @@
       }
     }
     await store.cacheSet(cacheKey, UPLOADS_TTL_MS, { playlistId: playlistId, items: items });
-    return { playlistId: playlistId, items: items, exp: Date.now() + UPLOADS_TTL_MS };
+    return { playlistId: playlistId, items: items };
   }
 
   async function getMoreFromChannel(options) {

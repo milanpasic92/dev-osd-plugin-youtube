@@ -95,6 +95,15 @@
     return state.queue[state.index] || null;
   }
 
+  /*
+   * Collapse detection: plugin model v2 defines no host -> plugin visibility
+   * event, so the plugin treats document.hidden (the WebView2 page being
+   * hidden while the host keeps it alive) as the collapsed signal. This
+   * conflates page hidden/occlusion with OSD collapse until live host
+   * behaviour is verified; pause_on_collapse still pauses on this signal.
+   * If the host later adds an osd:visibility event, route it into
+   * handleVisibility(collapsed) and keep document.hidden as fallback.
+   */
   function isHidden() {
     return collapsed || !!document.hidden;
   }
@@ -123,7 +132,6 @@
       var key = id.replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); });
       els[key] = byId(id);
     });
-    els.footer = document.querySelector('footer');
   }
 
   function showNotice(el, text, tone) {
@@ -164,10 +172,10 @@
     els.keyPrompt.classList.remove('hidden');
     if (mode === 'invalid') {
       els.keyPromptTitle.textContent = 'YouTube API key rejected';
-      els.keyPromptText.textContent = 'The saved API key was rejected (keyInvalid or disabled). Open Plugins â†’ YouTube â†’ Open settings â†’ Test key to check or replace it.';
+      els.keyPromptText.textContent = 'The saved API key was rejected (keyInvalid or disabled). Open Plugins → YouTube → Open settings → Test key to check or replace it.';
     } else {
       els.keyPromptTitle.textContent = 'YouTube API key needed';
-      els.keyPromptText.textContent = 'Create a free key: Google Cloud Console â†’ enable "YouTube Data API v3" â†’ APIs & Services â†’ Credentials â†’ Create credentials â†’ API key. Then open Plugins â†’ YouTube â†’ Open settings to save and test it.';
+      els.keyPromptText.textContent = 'Create a free key: Google Cloud Console → enable "YouTube Data API v3" → APIs & Services → Credentials → Create credentials → API key. Then open Plugins → YouTube → Open settings to save and test it.';
     }
   }
 
@@ -233,7 +241,7 @@
   function updateMuteButton() {
     if (!els.btnMute) return;
     var muted = state.muted || state.volume === 0;
-    els.btnMute.textContent = muted ? 'ðŸ”‡' : 'ðŸ”Š';
+    els.btnMute.textContent = muted ? '🔇' : '🔊';
     els.btnMute.setAttribute('aria-label', state.muted ? 'Unmute' : 'Mute');
     els.btnMute.title = state.muted ? 'Unmute' : 'Mute';
   }
@@ -241,7 +249,7 @@
   function updatePlayButton() {
     if (!els.btnPlay) return;
     var playing = lastPlayerState === 1 || lastPlayerState === 3;
-    els.btnPlay.textContent = playing ? 'â¸' : 'â–¶';
+    els.btnPlay.textContent = playing ? '⏸' : '▶';
     els.btnPlay.setAttribute('aria-label', playing ? 'Pause' : 'Play');
     els.btnPlay.title = playing ? 'Pause' : 'Play';
   }
@@ -302,14 +310,14 @@
       main.type = 'button';
       main.className = 'item-main';
       main.setAttribute('aria-label', 'Play ' + item.title);
-      appendItemContent(main, item, index === state.index ? 'Now playing Â· ' : '');
+      appendItemContent(main, item, index === state.index ? 'Now playing · ' : '');
       main.addEventListener('click', function () {
         switchToIndex(index, true, { userInitiated: true });
       });
       var remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'item-remove';
-      remove.textContent = 'Ã—';
+      remove.textContent = '×';
       remove.title = 'Remove from queue';
       remove.setAttribute('aria-label', 'Remove ' + item.title + ' from queue');
       remove.addEventListener('click', function (event) {
@@ -327,7 +335,7 @@
   function makeThumbPlaceholder() {
     var span = document.createElement('span');
     span.className = 'thumb thumb-empty';
-    span.textContent = 'â–¶';
+    span.textContent = '▶';
     span.setAttribute('aria-hidden', 'true');
     return span;
   }
@@ -360,7 +368,7 @@
     sub.className = 'item-sub';
     var channel = item.channelTitle || item.channelId || '';
     var extra = item.live ? 'LIVE' : (item.upcoming ? 'UPCOMING' : '');
-    sub.textContent = (subPrefix || '') + channel + (extra ? (channel ? ' Â· ' : '') + extra : '');
+    sub.textContent = (subPrefix || '') + channel + (extra ? (channel ? ' · ' : '') + extra : '');
     text.appendChild(title);
     text.appendChild(sub);
     container.appendChild(text);
@@ -455,7 +463,7 @@
         yt.loadVideoById(item.videoId, 0);
       } else {
         lastPlayerState = 5;
-        setStatus('Cued: ' + item.title + ' â€” press â–¶ to play', '');
+        setStatus('Cued: ' + item.title + ' — press ▶ to play', '');
         yt.cueVideoById(item.videoId, 0);
       }
     } else {
@@ -562,11 +570,11 @@
     }
   }
 
-  function togglePlay() {
+  async function togglePlay() {
     cancelSkip();
     clearAttention();
     if (!ytReady) {
-      setStatus('Player is still loadingâ€¦', 'warn');
+      setStatus('Player is still loading…', 'warn');
       return;
     }
     var playerState = yt.getPlayerState();
@@ -580,11 +588,15 @@
       return;
     }
     if (playerState === 0 || lastPlayerState === 0) {
+      await refreshSettings();
+      var stillCurrent = currentItem();
+      if (!stillCurrent || stillCurrent.videoId !== item.videoId) return;
       var nextIndex = state.index + 1;
-      if (nextIndex < state.queue.length) {
+      if (settings.autoplayNext && nextIndex < state.queue.length) {
         switchToIndex(nextIndex, true, { userInitiated: true });
         return;
       }
+      nextQueued = false;
       yt.loadVideoById(item.videoId, 0);
       setStatus('Replaying: ' + item.title, '');
       return;
@@ -652,8 +664,8 @@
   function setSearchBusy(busy) {
     els.searchBtn.disabled = busy;
     els.btnLoadMore.disabled = busy;
-    els.searchBtn.textContent = busy ? 'Searchingâ€¦' : 'Search';
-    els.btnLoadMore.textContent = busy ? 'Loadingâ€¦' : 'Load more (uses 1 search call)';
+    els.searchBtn.textContent = busy ? 'Searching…' : 'Search';
+    els.btnLoadMore.textContent = busy ? 'Loading…' : 'Load more (uses 1 search call)';
   }
 
   function renderResults() {
@@ -664,7 +676,7 @@
     }
     els.resultsSection.classList.remove('hidden');
     els.resultsTitle.textContent = 'Results for "' + lastSearch.query + '"';
-    els.resultsMeta.textContent = lastSearch.items.length + ' shown' + (lastSearch.cachedAny ? ' Â· cached' : '');
+    els.resultsMeta.textContent = lastSearch.items.length + ' shown' + (lastSearch.cachedAny ? ' · cached' : '');
     els.results.textContent = '';
     if (lastSearch.items.length === 0) {
       var empty = document.createElement('div');
@@ -704,6 +716,7 @@
       var requestOptions;
       if (isLoadMore) {
         requestOptions = lastSearch.options;
+        els.searchInput.value = lastSearch.query;
       } else {
         await refreshSettings();
         requestOptions = pickSearchOptions(settings);
@@ -711,10 +724,10 @@
       var key = await getStoredKey();
       if (!key) {
         showKeyPrompt('missing');
-        showSearchNotice('Search needs a YouTube API key. Use Plugins â†’ YouTube â†’ Open settings to add one.', 'warn');
+        showSearchNotice('Search needs a YouTube API key. Use Plugins → YouTube → Open settings to add one.', 'warn');
         return;
       }
-      showSearchNotice('Searchingâ€¦', '');
+      showSearchNotice('Searching…', '');
       var res = await api.searchPage({
         key: key,
         query: query,
@@ -774,7 +787,7 @@
     els.upnext.textContent = '';
     var div = document.createElement('div');
     div.className = 'upnext-message';
-    div.textContent = 'Loadingâ€¦';
+    div.textContent = 'Loading…';
     els.upnext.appendChild(div);
   }
 
@@ -817,7 +830,7 @@
     var channelId = item.channelId || '';
     var channelTitle = item.channelTitle || '';
     if (!key) {
-      showMoreFromMessage(item, 'Set a YouTube API key in Plugins â†’ YouTube â†’ Open settings to load "More from ' + (channelTitle || 'channel') + '".', 'warn');
+      showMoreFromMessage(item, 'Set a YouTube API key in Plugins → YouTube → Open settings to load "More from ' + (channelTitle || 'channel') + '".', 'warn');
       return;
     }
     try {
@@ -895,7 +908,7 @@
     if (hasNext) {
       if (hiddenNow) {
         nextQueued = true;
-        setStatus('Ended while collapsed â€” next queued: ' + state.queue[nextIndex].title + ' (no auto-advance while hidden)', 'warn');
+        setStatus('Ended while collapsed — next queued: ' + state.queue[nextIndex].title + ' (no auto-advance while hidden)', 'warn');
         saveState();
         updatePlayButton();
         return;
@@ -905,7 +918,7 @@
         return;
       }
       nextQueued = true;
-      setStatus('Ended â€” next queued: ' + state.queue[nextIndex].title + ' (press â­ or â–¶)', 'warn');
+      setStatus('Ended — next queued: ' + state.queue[nextIndex].title + ' (press ⏭ or ▶)', 'warn');
     } else {
       nextQueued = false;
       setStatus('Ended: ' + item.title, '');
@@ -930,7 +943,7 @@
         yt.loadVideoById(item.videoId, state.positionSec);
       } else {
         lastPlayerState = 5;
-        setStatus('Cued: ' + item.title + ' â€” press â–¶ to play', '');
+        setStatus('Cued: ' + item.title + ' — press ▶ to play', '');
         yt.cueVideoById(item.videoId, state.positionSec);
       }
     } else {
@@ -980,7 +993,7 @@
       updateTransport();
     } else if (playerState === 5 || playerState === -1) {
       stopPolling();
-      if (item && !nextQueued) setStatus('Cued: ' + item.title + ' â€” press â–¶ to play', '');
+      if (item && !nextQueued) setStatus('Cued: ' + item.title + ' — press ▶ to play', '');
       updateTransport();
     } else {
       updateTransport();
@@ -994,7 +1007,7 @@
     var messages = {
       2: 'Invalid video parameter or ID (error 2).',
       5: 'HTML5 player error (error 5).',
-      100: 'Video not found â€” removed or private (error 100).',
+      100: 'Video not found — removed or private (error 100).',
       101: 'Embedding disabled by owner (error 101).',
       150: 'Embedding disabled, region-restricted, or age-restricted (error 150).',
       153: 'Player configuration error: missing HTTP Referer (error 153). The host must serve this plugin from https://plugin.devosd.example/ and allow Referer headers.'
@@ -1013,7 +1026,7 @@
       return;
     }
     if (isHidden()) {
-      setStatus('Player error while collapsed â€” skip deferred until visible (press â­).', 'warn');
+      setStatus('Player error while collapsed — skip deferred until visible (press ⏭).', 'warn');
       updatePlayButton();
       return;
     }
@@ -1022,7 +1035,7 @@
       return;
     }
     if (consecutiveSkips >= SKIP_LIMIT) {
-      setStatus('Stopped after skipping ' + SKIP_LIMIT + ' videos in a row â€” check your queue or connection.', 'warn');
+      setStatus('Stopped after skipping ' + SKIP_LIMIT + ' videos in a row — check your queue or connection.', 'warn');
       updatePlayButton();
       return;
     }
@@ -1030,7 +1043,7 @@
     skipTimer = window.setTimeout(function () {
       skipTimer = null;
       if (isHidden()) {
-        setStatus('Error skip deferred while collapsed â€” press â­ when expanded.', 'warn');
+        setStatus('Error skip deferred while collapsed — press ⏭ when expanded.', 'warn');
         return;
       }
       var current = currentItem();
@@ -1043,13 +1056,13 @@
         setStatus('No next item in queue.', 'warn');
       }
     }, SKIP_DELAY_MS);
-    setStatus(message + ' Skipping in ' + Math.round(SKIP_DELAY_MS / 1000) + ' sâ€¦', 'warn');
+    setStatus(message + ' Skipping in ' + Math.round(SKIP_DELAY_MS / 1000) + ' s…', 'warn');
     updatePlayButton();
   }
 
   function handleAutoplayBlocked() {
     logWarn('YouTube autoplay blocked');
-    setStatus('Autoplay blocked â€” press â–¶ below the player to start playback.', 'warn');
+    setStatus('Autoplay blocked — press ▶ below the player to start playback.', 'warn');
     if (els.btnPlay) els.btnPlay.classList.add('attention');
   }
 
@@ -1187,7 +1200,7 @@
       var row = els.footer ? els.footer.querySelector('.footer-row') : null;
       if (row) row.appendChild(badge);
     }
-    setStatus('Loading YouTubeâ€¦', '');
+    setStatus('Loading YouTube…', '');
     await refreshSettings();
     await loadPersistedState();
     els.volume.value = String(state.volume);
@@ -1196,7 +1209,7 @@
     renderQueue();
     updateTransport();
     if (currentItem()) {
-      setStatus('Cued: ' + currentItem().title + ' â€” press â–¶ to play', '');
+      setStatus('Cued: ' + currentItem().title + ' — press ▶ to play', '');
     } else {
       setStatus('Search YouTube and click a result to play.', '');
     }

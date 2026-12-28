@@ -10,7 +10,7 @@
   --warn: #e5c07b;
   --crit: #e06c75;
   --accent: #61afef;
-  --font: Consolas, "Cascadia Mono", "SFMono-Regular", Menlo, monospace;
+  --font: Consolas, "Cascadia Mono", "SFMono-Regular", Menlo, "Segoe UI Symbol", "Segoe UI Emoji", monospace;
 }
 
 * {

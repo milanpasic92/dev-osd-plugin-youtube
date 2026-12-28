@@ -143,27 +143,33 @@
     }
   }
 
-  async function addHistory(entry, maxSize) {
-    if (!entry || typeof entry.videoId !== 'string' || !entry.videoId) return [];
-    var size = clampInt(maxSize, 10, 100, DEFAULTS.historySize);
-    var list = await loadHistory();
-    var filtered = list.filter(function (item) {
-      return item.videoId !== entry.videoId;
+  var historyQueue = Promise.resolve();
+
+  function addHistory(entry, maxSize) {
+    if (!entry || typeof entry.videoId !== 'string' || !entry.videoId) return Promise.resolve([]);
+    var run = historyQueue.catch(function () {}).then(async function () {
+      var size = clampInt(maxSize, 10, 100, DEFAULTS.historySize);
+      var list = await loadHistory();
+      var filtered = list.filter(function (item) {
+        return item.videoId !== entry.videoId;
+      });
+      filtered.unshift({
+        videoId: truncate(entry.videoId, 32),
+        title: truncate(typeof entry.title === 'string' ? entry.title : '', 200),
+        channelId: truncate(typeof entry.channelId === 'string' ? entry.channelId : '', 64),
+        channelTitle: truncate(typeof entry.channelTitle === 'string' ? entry.channelTitle : '', 120),
+        ts: Date.now()
+      });
+      filtered = filtered.slice(0, size);
+      try {
+        await bridge.storage.set(KEYS.history, filtered);
+      } catch (err) {
+        logWarn('history save failed: ' + errCode(err));
+      }
+      return filtered;
     });
-    filtered.unshift({
-      videoId: truncate(entry.videoId, 32),
-      title: truncate(typeof entry.title === 'string' ? entry.title : '', 200),
-      channelId: truncate(typeof entry.channelId === 'string' ? entry.channelId : '', 64),
-      channelTitle: truncate(typeof entry.channelTitle === 'string' ? entry.channelTitle : '', 120),
-      ts: Date.now()
-    });
-    filtered = filtered.slice(0, size);
-    try {
-      await bridge.storage.set(KEYS.history, filtered);
-    } catch (err) {
-      logWarn('history save failed: ' + errCode(err));
-    }
-    return filtered;
+    historyQueue = run.catch(function () {});
+    return run;
   }
 
   async function readCacheIndex() {
