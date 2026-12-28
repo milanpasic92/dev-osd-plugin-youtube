@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>YouTube — Settings</title>
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://www.googleapis.com; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'">
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<div class="settings-app">
+  <header class="settings-header">
+    <h1>YouTube — Settings <span id="dev-badge-slot"></span></h1>
+  </header>
+  <p class="settings-subtitle">API key, search/playback options, and local data for the DevOsd YouTube plugin.</p>
+
+  <div id="global-notice" class="notice hidden" role="status"></div>
+
+  <h2>YouTube Data API v3 key</h2>
+  <div class="card">
+    <div class="key-row">
+      <span>Status:</span>
+      <span id="key-status" class="status-pill">Checking…</span>
+    </div>
+    <div class="key-row">
+      <input id="key-input" type="password" placeholder="Paste YouTube Data API v3 API key" autocomplete="off" spellcheck="false" aria-label="YouTube Data API v3 API key">
+    </div>
+    <div class="actions">
+      <button id="btn-save-key" type="button" class="btn-primary">Save key</button>
+      <button id="btn-test-key" type="button">Test key</button>
+      <button id="btn-clear-key" type="button">Clear key</button>
+    </div>
+    <div id="key-notice" class="notice hidden" role="status"></div>
+    <p class="subtle">The key is stored by DevOsd in Windows Credential Manager as
+      <span class="code">DevOsd:plugin:youtube:youtube_api_key</span>. It is never written to
+      config, <span class="code">localStorage</span>, plugin storage or logs, and the saved key is
+      never shown here. Auth v1 uses a bring-your-own API key (no OAuth).</p>
+
+    <p class="subtle"><strong>Test key</strong> calls <span class="code">videos.list?part=id&amp;id=M7lc1UVf-VE</span>
+      (1 quota unit from the 10,000 units/day non-search bucket). If a key is typed above, that key is
+      tested; otherwise the saved key is tested.</p>
+  </div>
+
+  <h2>How to get a key</h2>
+  <div class="card">
+    <ol class="guide">
+      <li>Open <a class="ext-link" href="https://console.cloud.google.com/" data-external="https://console.cloud.google.com/">Google Cloud Console</a> and sign in with a Google account.</li>
+      <li>Create a new project or select an existing one (top project selector).</li>
+      <li>Enable <strong>YouTube Data API v3</strong>: go to <a class="ext-link" href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" data-external="https://console.cloud.google.com/apis/library/youtube.googleapis.com/">APIs &amp; Services → Library → YouTube Data API v3</a> and click <strong>Enable</strong>.</li>
+      <li>Open <a class="ext-link" href="https://console.cloud.google.com/apis/credentials" data-external="https://console.cloud.google.com/apis/credentials/">APIs &amp; Services → Credentials</a> → <strong>Create credentials</strong> → <strong>API key</strong>, then copy it.</li>
+      <li><strong>Recommended restrictions:</strong> under <strong>API restrictions</strong> select only <strong>YouTube Data API v3</strong>. Under <strong>Application restrictions</strong> choose <strong>HTTP referrers</strong> and add <span class="code">https://plugin.devosd.example/*</span>.
+        If Google rejects this synthetic <span class="code">.example</span> pattern, or requests fail with
+        <span class="code">ipRefererBlocked</span> / “Requests from referer … are blocked”, set
+        <strong>Application restrictions</strong> to <strong>None</strong> and keep only the API restriction to
+        <strong>YouTube Data API v3</strong> (this is your personal key).</li>
+      <li>Paste the key into the field above, click <strong>Save key</strong>, then <strong>Test key</strong> to verify it.</li>
+    </ol>
+    <div id="referrer-note" class="notice warn">If you see <strong>ipRefererBlocked</strong> (HTTP 403, “Requests from referer … are blocked”),
+      the key's HTTP referrer restriction does not match the plugin origin. Set the key's HTTP referrer pattern to
+      <span class="code">https://plugin.devosd.example/*</span>, or set Application restrictions to None while keeping the
+      API restriction <strong>YouTube Data API v3</strong> only.</div>
+    <p class="subtle"><strong>Quotas (Google, changed 2026-06-01):</strong> <span class="code">search.list</span> has its own bucket of
+      <strong>100 calls/day</strong> (1 quota per call). All other endpoints (<span class="code">videos.list</span>,
+      <span class="code">channels.list</span>, <span class="code">playlistItems.list</span>) share <strong>10,000 units/day</strong>
+      (1 unit each). Daily quotas reset at midnight Pacific Time. Search results are cached 24 h in plugin storage;
+      API data is kept at most 30 days.</p>
+  </div>
+
+  <h2>Search &amp; playback options</h2>
+  <form id="options-form" class="card" autocomplete="off">
+    <div class="option">
+      <label class="option-label" for="opt-results">Results per page</label>
+      <div class="option-control">
+        <input id="opt-results" type="number" min="5" max="25" step="1" value="10">
+        <span class="subtle">5–25 (default 10). Each search page is one search-bucket call.</span>
+      </div>
+    </div>
+
+    <div class="option">
+      <label class="option-label" for="opt-safesearch">Safe search</label>
+      <div class="option-control">
+        <select id="opt-safesearch">
+          <option value="none">none</option>
+          <option value="moderate">moderate (default)</option>
+          <option value="strict">strict</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="option">
+      <label class="option-label" for="opt-region">Region code</label>
+      <div class="option-control">
+        <select id="opt-region">
+          <option value="auto">Auto (let YouTube infer from network)</option>
+          <option value="RS">RS — Serbia</option>
+          <option value="US">US — United States</option>
+          <option value="GB">GB — United Kingdom</option>
+          <option value="DE">DE — Germany</option>
+          <option value="FR">FR — France</option>
+          <option value="HR">HR — Croatia</option>
+          <option value="BA">BA — Bosnia and Herzegovina</option>
+          <option value="ME">ME — Montenegro</option>
+          <option value="MK">MK — North Macedonia</option>
+          <option value="SI">SI — Slovenia</option>
+          <option value="BG">BG — Bulgaria</option>
+          <option value="RO">RO — Romania</option>
+          <option value="HU">HU — Hungary</option>
+          <option value="AT">AT — Austria</option>
+          <option value="CH">CH — Switzerland</option>
+          <option value="IT">IT — Italy</option>
+          <option value="ES">ES — Spain</option>
+          <option value="NL">NL — Netherlands</option>
+          <option value="BE">BE — Belgium</option>
+          <option value="PL">PL — Poland</option>
+          <option value="SE">SE — Sweden</option>
+          <option value="NO">NO — Norway</option>
+          <option value="DK">DK — Denmark</option>
+          <option value="FI">FI — Finland</option>
+          <option value="CZ">CZ — Czechia</option>
+          <option value="SK">SK — Slovakia</option>
+          <option value="PT">PT — Portugal</option>
+          <option value="GR">GR — Greece</option>
+          <option value="TR">TR — Turkey</option>
+          <option value="RU">RU — Russia</option>
+          <option value="UA">UA — Ukraine</option>
+          <option value="CA">CA — Canada</option>
+          <option value="AU">AU — Australia</option>
+          <option value="NZ">NZ — New Zealand</option>
+          <option value="JP">JP — Japan</option>
+          <option value="KR">KR — South Korea</option>
+          <option value="IN">IN — India</option>
+          <option value="BR">BR — Brazil</option>
+          <option value="MX">MX — Mexico</option>
+          <option value="AR">AR — Argentina</option>
+        </select>
+        <span class="subtle">Optional <span class="code">regionCode</span>; “auto” omits the parameter.</span>
+      </div>
+    </div>
+
+    <div class="option">
+      <div class="option-control">
+        <label class="inline" for="opt-autoplay">
+          <input id="opt-autoplay" type="checkbox" checked>
+          <span>Autoplay next when expanded (default on)</span>
+        </label>
+      </div>
+      <div class="option-help">When a video ends while the OSD is visible, continue to the next queue item. Never auto-advances while the OSD is collapsed/hidden.</div>
+    </div>
+
+    <div class="option">
+      <div class="option-control">
+        <label class="inline" for="opt-pause">
+          <input id="opt-pause" type="checkbox">
+          <span>Pause when OSD collapses (default off)</span>
+        </label>
+      </div>
+      <div class="option-help"><strong>ToS caveat:</strong> YouTube Developer Policies III.I.9 prohibit “background player” playback (playing while the player is not displayed on the screen the user is viewing). With this off, audio/video keeps playing while the OSD is collapsed — that is the project's default and carries ToS risk. With this on, playback pauses when WebView2 reports the page hidden/collapsed. The plugin never starts a new video automatically while hidden/collapsed.</div>
+    </div>
+
+    <div class="option">
+      <label class="option-label" for="opt-history">History size</label>
+      <div class="option-control">
+        <input id="opt-history" type="number" min="10" max="100" step="1" value="50">
+        <span class="subtle">10–100 played items kept (default 50) to avoid repeating recent uploads in “More from &lt;channel&gt;”.</span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="btn-save-options" type="submit" class="btn-primary">Save options</button>
+    </div>
+    <div id="options-notice" class="notice hidden" role="status"></div>
+  </form>
+
+  <h2>Local data</h2>
+  <div class="card">
+    <p class="subtle">Clears cached YouTube API data (<span class="code">yt.cache.*</span>, including search results, channel/upload caches)
+      and playback history (<span class="code">yt.history.v1</span>). Your queue, playback state, options and API key are kept.
+      No video/audio content is ever stored — only IDs, titles, channel names, thumbnail URLs and timestamps.</p>
+    <div class="actions">
+      <button id="btn-clear-data" type="button">Clear cache &amp; history</button>
+    </div>
+    <div id="data-notice" class="notice hidden" role="status"></div>
+  </div>
+
+  <h2>Terms, privacy &amp; limits</h2>
+  <div class="card tos-note">
+    <p>This plugin <strong>uses YouTube API Services</strong>. By using it you agree to the
+      <a class="ext-link" href="https://www.youtube.com/t/terms" data-external="https://www.youtube.com/t/terms">YouTube Terms of Service</a>
+      and the <a class="ext-link" href="https://policies.google.com/privacy" data-external="https://policies.google.com/privacy">Google Privacy Policy</a>.</p>
+    <p class="subtle">Playback uses the official YouTube IFrame Player embed (video and audio together, ads and player controls intact;
+      no downloading, stream extraction, ad blocking or overlays over the player). Search and metadata use the YouTube Data API v3
+      with your own API key. Requirements: internet access, WebView2 with the DevOsd web plugin runtime (plugin API 2.x) and
+      <span class="code">https://plugin.devosd.example/</span> as the plugin origin/Referer. Players can be restricted by owners,
+      age/region rules; those videos show an error and are skipped where possible.</p>
+    <div id="about-notice" class="notice hidden" role="status"></div>
+  </div>
+
+  <div class="settings-footer">
+    <span id="footer-version" class="subtle">YouTube plugin</span>
+    <span class="spacer"></span>
+    <button id="btn-close-window" type="button">Close</button>
+  </div>
+</div>
+
+<script src="dev-mock.js"></script>
+<script src="bridge.js"></script>
+<script src="store.js"></script>
+<script src="api.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>
