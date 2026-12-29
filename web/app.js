@@ -219,15 +219,14 @@
 
   /*
    * Video mode: playback/restore view; search results and browsing notices
-   * are hidden. "More from <channel>" is shown only while no video is actively
-   * playing or paused (initial/cued/ended states) so the panel is not empty
-   * before/after playback. Search mode: results (or their notice) are shown
-   * and the key prompt is visible when the key is missing/invalid.
+   * are hidden, while "More from <channel>" stays visible below the active
+   * video (loading state, cards, or error notice once the channel is known).
+   * Search mode: results (or their notice) are shown, More from is hidden and
+   * the key prompt is visible when the key is missing/invalid.
    */
   function renderMode() {
     if (!els.resultsSection) return;
     var search = viewMode === 'search';
-    var activePlayback = lastPlayerState === 1 || lastPlayerState === 2 || lastPlayerState === 3;
     if (search) {
       els.resultsSection.classList.toggle('hidden', !lastSearch);
       els.btnLoadMore.classList.toggle('hidden', !lastSearch || !lastSearch.nextPageToken);
@@ -242,7 +241,7 @@
     } else {
       els.resultsSection.classList.add('hidden');
       els.btnLoadMore.classList.add('hidden');
-      els.upnextSection.classList.toggle('hidden', activePlayback || !moreFromHasContent || !currentItem());
+      els.upnextSection.classList.toggle('hidden', !moreFromHasContent || !currentItem());
       els.searchNotice.classList.add('hidden');
       els.keyPrompt.classList.add('hidden');
     }
@@ -320,6 +319,14 @@
     els.btnPlay.title = playing ? 'Pause' : 'Play';
   }
 
+  function paintRange(el, value, max) {
+    if (!el) return;
+    var pct = max > 0 ? (Number(value) / Number(max)) * 100 : 0;
+    if (!isFinite(pct)) pct = 0;
+    pct = Math.max(0, Math.min(100, pct));
+    el.style.setProperty('--range-pct', pct + '%');
+  }
+
   function updateTransport() {
     var item = currentItem();
     var live = !!(item && item.live);
@@ -344,6 +351,7 @@
         els.seek.max = String(maxSeconds);
         var clamped = Math.min(maxSeconds, Math.max(0, Math.floor(currentTime)));
         els.seek.value = String(clamped);
+        paintRange(els.seek, clamped, maxSeconds);
         els.timeCurrent.textContent = formatTime(currentTime);
       }
       els.seek.disabled = !ytReady || !item || lastPlayerState === 0 || duration <= 0;
@@ -700,7 +708,10 @@
     state.muted = !state.muted;
     if (!state.muted && state.volume === 0) {
       state.volume = 50;
-      if (els.volume) els.volume.value = '50';
+      if (els.volume) {
+        els.volume.value = '50';
+        paintRange(els.volume, 50, 100);
+      }
       if (ytReady) yt.setVolume(50);
     }
     if (ytReady) {
@@ -714,6 +725,7 @@
   function handleVolumeInput() {
     var value = Math.round(clamp(els.volume.value, 0, 100));
     state.volume = value;
+    paintRange(els.volume, value, 100);
     if (ytReady) yt.setVolume(value);
     updateMuteButton();
   }
@@ -727,6 +739,7 @@
     if (els.seek.disabled) return;
     seeking = true;
     cancelSkip();
+    paintRange(els.seek, els.seek.value, els.seek.max);
     els.timeCurrent.textContent = formatTime(Number(els.seek.value));
   }
 
@@ -1385,8 +1398,10 @@
     await refreshSettings();
     await loadPersistedState();
     els.volume.value = String(state.volume);
+    paintRange(els.volume, state.volume, 100);
     els.seek.max = '0';
     els.seek.value = '0';
+    paintRange(els.seek, 0, 0);
     viewMode = 'video';
     var initialItem = currentItem();
     if (initialItem) {

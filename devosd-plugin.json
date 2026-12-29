@@ -1,7 +1,7 @@
 {
   "id": "youtube",
   "name": "YouTube",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "apiVersion": "^2.0.0",
   "description": "YouTube web plugin for DevOsd: search, \"More from <channel>\", and a 336x200 embedded video player with audio, compact 2-column cards, autoplay from the active list, and playback controls in the OSD.",
   "author": "milanpasic92",
