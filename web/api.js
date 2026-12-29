@@ -504,7 +504,7 @@
     var seen = new Set();
     var picked = [];
     var list = Array.isArray(uploads.items) ? uploads.items : [];
-    for (var i = 0; i < list.length && picked.length < 5; i++) {
+    for (var i = 0; i < list.length && picked.length < 15; i++) {
       var item = list[i];
       if (!item || !item.videoId) continue;
       if (exclude.has(item.videoId) || seen.has(item.videoId)) continue;

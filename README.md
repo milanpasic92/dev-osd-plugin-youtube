@@ -3,7 +3,7 @@
 YouTube web plugin for **DevOsd** (MIT) — search, “More from &lt;channel&gt;”, and a
 336×200 mini embedded video player with audio and playback controls inside a fixed 480 px
 OSD panel. Result and recommendation cards use a compact 2-column grid; autoplay continues
-from the list that started playback. Current plugin version: **0.2.0**.
+from the list that started playback. Current plugin version: **0.2.1**.
 
 - Plugin id: `youtube`
 - Runtime: `web` (plain static HTML/JS/CSS package served in WebView2 by DevOsd at the virtual
@@ -97,10 +97,10 @@ key.
 - **Video mode** (a video is selected: playing, buffering, paused, cued, ended, or restored on
   load): search results and browsing notices are hidden. The player, controls, status/title and
   compact search input stay visible.
-- **`More from <channel>` placement:** shown in video mode only when no video is actively
-  playing/paused — i.e. initial/cued/restored state or after the video ended with no next item —
-  so the panel is not empty before/after playback. It is hidden while playing, buffering or
-  paused. Autoplay from More-from uses the same up-to-5 suggested uploads shown in that grid.
+- **`More from <channel>` placement:** shown in video mode below the active player whenever a
+  video is selected (playing, buffering, paused, cued, ended, or restored on load), so it stays
+  visible under the video; in search mode it is hidden. Autoplay from More-from uses the same
+  up-to-15 suggested uploads shown in that grid.
 - **Search mode:** submitting the search form (non-empty or empty submit) **stops playback**
   with `stopVideo()` (not just pause), clears playback state/errors, switches to search mode and
   shows the search results (or the no-key/error notice). **Load more** is visible only in search
@@ -150,8 +150,8 @@ key.
   item from **the list that started playback**:
   - **search results list** if the video was started from the search results grid;
   - **“More from &lt;channel&gt;” suggested uploads list** if the video was started from that
-    grid or was restored on load: the up-to-5 suggested uploads shown for that channel
-    (channel uploads list fetched via `channels.list` + `playlistItems.list`, filtered to 5,
+    grid or was restored on load: the up-to-15 suggested uploads shown for that channel
+    (channel uploads list fetched via `channels.list` + `playlistItems.list`, filtered to 15,
     **0 search-bucket calls**). When those suggested items are exhausted, autoplay stays ended.
 - Before choosing, it skips the current video, recently played ids from playback history, and
   known-bad ids that failed this session. Player errors skip to the following item with max **3
@@ -168,7 +168,7 @@ key.
 
 ### More from &lt;channel&gt;
 
-- On starting a video (and for a restored/cued item), the plugin shows up to 5 unwatched uploads
+- On starting a video (and for a restored/cued item), the plugin shows up to 15 unwatched uploads
   from the same channel (label **“More from &lt;channel&gt;”**), using **zero `search.list`
   calls**:
   1. get `channelId` from the search result/history item, or `videos.list` (1 unit) if missing;
@@ -176,7 +176,7 @@ key.
   3. `playlistItems.list?part=snippet,contentDetails&maxResults=15` (cached 8 h), plus one
      `videos.list?part=status,snippet,contentDetails` (1 unit) to hide non-embeddable/private/
      upcoming uploads; failures fall back to the raw uploads list;
-  4. filter out the current video and recently played videos (history), show up to 5.
+  4. filter out the current video and recently played videos (history), show up to 15.
 - Clicking a recommendation plays it now, returns to video mode and sets this uploads list as the
   active source list for autoplay/next. “Find similar” is deferred from v1 (no button; a clean
   seam is left in `web/api.js`).
@@ -306,7 +306,7 @@ The API key is yours, so limits apply per your Google Cloud project.
 ## Repository layout
 
 ```text
-devosd-plugin.json      Manifest v2 (id youtube, version 0.2.0, runtime web,
+devosd-plugin.json      Manifest v2 (id youtube, version 0.2.1, runtime web,
                         entry web/index.html, settingsEntry web/settings.html,
                         secret youtube_api_key, settings [], section title
                         YouTube, height 480)
@@ -350,7 +350,7 @@ web/
   git diff --check
   ```
 
-- **Verification status (0.2.0):** static checks (manifest JSON + JSON Schema validation,
+- **Verification status (0.2.0 E2E baseline; 0.2.1 visual changes verified manually in DevOsd):** static checks (manifest JSON + JSON Schema validation,
   `node --check` on all JS, HTML local asset/ID references + focusable grid regions, UTF-8/encoding
   scan, secret grep, `git diff --check`) and isolated live E2E against the prebuilt DevOsd core
   0.3.0 (`dev-osd-0.3.0.exe`) with throwaway `APPDATA`/`LOCALAPPDATA` profiles. Evidence is kept
@@ -364,7 +364,7 @@ web/
   scrolling, footer unchanged), clicking a result returning to video mode, autoplay from search
   results and from the More-from suggested uploads list, no auto-advance when the video ends
   while collapsed (then next plays the queued source item), prev/next history, the separate
-  settings window showing v0.2.0, and no orphan `msedgewebview2.exe` processes after exit.
+  settings window showing v0.2.0 (v0.2.1 after update), and no orphan `msedgewebview2.exe` processes after exit.
   In the final captured runs, search-result and More-from E2E runs used **only cached data
   already present in the isolated test profile** (no Data API requests were made; cache `ts`
   values unchanged — see `flow-cached-assertions.log`, `flow-morefrom-assertions.log`,
@@ -373,7 +373,7 @@ web/
   run used an isolated test manifest id `youtube-ux-test` (plugin code identical; no `youtube`
   secret present) so the real `DevOsd:plugin:youtube:youtube_api_key` entry was never read for
   that run.
-  Not verified live in 0.2.0: forced player-error auto-skip (1.5 s, max 3), `keyInvalid`
+  Not verified live in 0.2.0/0.2.1: forced player-error auto-skip (1.5 s, max 3), `keyInvalid`
   response mapping, `pauseOnCollapse=true` pause, external-link browser launch, Clear cache &
   history click, real `search.list`/quota usage with a valid key, and Google Cloud key
   restriction setup.
