@@ -246,9 +246,9 @@
         return 'YouTube Data API v3 is not enabled for this API key\'s project (accessNotConfigured). Enable it in Google Cloud Console → APIs & Services → Library.';
       case 'quotaExceeded':
         if (endpointName === 'search') {
-          return 'YouTube search quota exceeded (quotaExceeded): 100 search calls/day. It resets at midnight Pacific Time. Playback, the queue and "More from <channel>" (separate 10,000 units/day bucket) still work.';
+          return 'YouTube search quota exceeded (quotaExceeded): 100 search calls/day. It resets at midnight Pacific Time. Playback and "More from <channel>" (separate 10,000 units/day bucket) still work.';
         }
-        return 'YouTube API daily quota exceeded (quotaExceeded). Non-search endpoints share 10,000 units/day; search has 100 calls/day. Quotas reset at midnight Pacific Time. Playback and the queue still work.';
+        return 'YouTube API daily quota exceeded (quotaExceeded). Non-search endpoints share 10,000 units/day; search has 100 calls/day. Quotas reset at midnight Pacific Time. Playback still works.';
       case 'rateLimitExceeded':
         return 'YouTube API short-term rate limit exceeded (rateLimitExceeded). Wait a moment and try again.';
       case 'backendError':

@@ -1,8 +1,12 @@
 /*
  * DevOsd YouTube plugin main UI.
- * Player: official IFrame API 336x200; controls live below the player.
- * Search: submit-only search.list; queue persisted in bridge storage;
- * "More from <channel>" via channel uploads playlist (0 search-bucket calls).
+ * Fixed 480 px panel: 336x200 official IFrame player + compact controls below.
+ * Video mode (playback/restore) vs search mode (form submit stops playback and
+ * shows 2-column result cards). No visible queue UI: an internal playback
+ * state/history is kept for prev/next navigation and for restoring the last
+ * state cued/paused on load. Autoplay continues from the list that started
+ * playback (search results or "More from <channel>" uploads) and never
+ * advances while the OSD is collapsed/hidden.
  * Auth v1: API key read from bridge secret 'youtube_api_key' per use; never
  * stored/logged/localStorage.
  */
@@ -15,7 +19,7 @@
   var yt = window.DevOsdYT;
 
   var KEY_NAME = 'youtube_api_key';
-  var MAX_QUEUE_ITEMS = 60;
+  var MAX_HISTORY_ITEMS = 60;
   var SKIP_LIMIT = 3;
   var SKIP_DELAY_MS = 1500;
   var POLL_MS = 500;
@@ -32,10 +36,21 @@
   var consecutiveSkips = 0;
   var lastPlayingVideoId = '';
   var moreFromSeq = 0;
+  var moreFromVideoId = '';
+  var moreFromPromise = null;
+  var moreFromHasContent = false;
+  var moreFromItems = [];
+  var moreFromLoadedFor = '';
   var searching = false;
   var lastSearch = null;
   var seeking = false;
   var watchUrl = '';
+  var viewMode = 'video';
+  var keyStatus = '';
+  var searchNoticeShown = false;
+  var playbackSource = null;
+  var failedVideoIds = {};
+  var playbackToken = 0;
   var els = {};
 
   function byId(id) {
@@ -90,6 +105,16 @@
     };
   }
 
+  function copySourceItems(items) {
+    var out = [];
+    if (!Array.isArray(items)) return out;
+    items.forEach(function (raw) {
+      var item = sanitizeQueueItem(raw);
+      if (item) out.push(item);
+    });
+    return out;
+  }
+
   function currentItem() {
     if (state.index < 0 || state.index >= state.queue.length) return null;
     return state.queue[state.index] || null;
@@ -124,7 +149,6 @@
       'key-prompt', 'key-prompt-title', 'key-prompt-text', 'search-form', 'search-input',
       'search-btn', 'search-notice', 'results-section', 'results-title', 'results-meta',
       'results', 'btn-load-more', 'upnext-section', 'upnext-title', 'upnext',
-      'queue-count', 'queue', 'queue-empty', 'btn-clear-queue', 'queue-pos',
       'btn-prev', 'btn-play', 'btn-next', 'btn-mute', 'volume', 'seek',
       'time-current', 'time-total', 'btn-clear-cache', 'footer-notice', 'footer'
     ];
@@ -148,11 +172,15 @@
   }
 
   function showSearchNotice(text, tone) {
+    searchNoticeShown = true;
     showNotice(els.searchNotice, text, tone);
+    renderMode();
   }
 
   function hideSearchNotice() {
+    searchNoticeShown = false;
     hideNotice(els.searchNotice);
+    renderMode();
   }
 
   function showFooterNotice(text, tone) {
@@ -166,21 +194,59 @@
     els.statusLine.className = tone || '';
   }
 
-  function showKeyPrompt(mode) {
+  function applyKeyPromptDom() {
     if (!els.keyPrompt) return;
-    els.keyPrompt.className = 'notice ' + (mode === 'invalid' ? 'crit' : 'warn');
-    els.keyPrompt.classList.remove('hidden');
-    if (mode === 'invalid') {
+    if (keyStatus === 'invalid') {
+      els.keyPrompt.className = 'notice crit';
       els.keyPromptTitle.textContent = 'YouTube API key rejected';
       els.keyPromptText.textContent = 'The saved API key was rejected (keyInvalid or disabled). Open Plugins → YouTube → Open settings → Test key to check or replace it.';
     } else {
+      els.keyPrompt.className = 'notice warn';
       els.keyPromptTitle.textContent = 'YouTube API key needed';
       els.keyPromptText.textContent = 'Create a free key: Google Cloud Console → enable "YouTube Data API v3" → APIs & Services → Credentials → Create credentials → API key. Then open Plugins → YouTube → Open settings to save and test it.';
     }
   }
 
-  function hideKeyPrompt() {
-    if (els.keyPrompt) els.keyPrompt.classList.add('hidden');
+  function setKeyStatus(status) {
+    keyStatus = status || '';
+    if (keyStatus) applyKeyPromptDom();
+    renderMode();
+  }
+
+  function setViewMode(mode) {
+    viewMode = mode === 'search' ? 'search' : 'video';
+    renderMode();
+  }
+
+  /*
+   * Video mode: playback/restore view; search results and browsing notices
+   * are hidden. "More from <channel>" is shown only while no video is actively
+   * playing or paused (initial/cued/ended states) so the panel is not empty
+   * before/after playback. Search mode: results (or their notice) are shown
+   * and the key prompt is visible when the key is missing/invalid.
+   */
+  function renderMode() {
+    if (!els.resultsSection) return;
+    var search = viewMode === 'search';
+    var activePlayback = lastPlayerState === 1 || lastPlayerState === 2 || lastPlayerState === 3;
+    if (search) {
+      els.resultsSection.classList.toggle('hidden', !lastSearch);
+      els.btnLoadMore.classList.toggle('hidden', !lastSearch || !lastSearch.nextPageToken);
+      els.upnextSection.classList.add('hidden');
+      els.searchNotice.classList.toggle('hidden', !searchNoticeShown);
+      if (keyStatus) {
+        applyKeyPromptDom();
+        els.keyPrompt.classList.remove('hidden');
+      } else {
+        els.keyPrompt.classList.add('hidden');
+      }
+    } else {
+      els.resultsSection.classList.add('hidden');
+      els.btnLoadMore.classList.add('hidden');
+      els.upnextSection.classList.toggle('hidden', activePlayback || !moreFromHasContent || !currentItem());
+      els.searchNotice.classList.add('hidden');
+      els.keyPrompt.classList.add('hidden');
+    }
   }
 
   function clearPlayerError() {
@@ -235,6 +301,7 @@
       stopPolling();
       updatePlayButton();
       updateTransport();
+      renderMode();
     }
   }
 
@@ -255,10 +322,7 @@
   }
 
   function updateTransport() {
-    if (!els.queuePos) return;
     var item = currentItem();
-    var queueLength = state.queue.length;
-    els.queuePos.textContent = (state.index >= 0 && queueLength ? state.index + 1 : 0) + '/' + queueLength;
     var live = !!(item && item.live);
     var currentTime = 0;
     var duration = 0;
@@ -287,101 +351,11 @@
     }
     els.btnPlay.disabled = !ytReady;
     els.btnPrev.disabled = !ytReady || !item;
-    els.btnNext.disabled = !ytReady || !item || state.index + 1 >= queueLength;
+    els.btnNext.disabled = !ytReady || !item;
     els.btnMute.disabled = !ytReady;
     els.volume.disabled = !ytReady;
     updatePlayButton();
     updateMuteButton();
-  }
-
-  function renderQueue() {
-    if (!els.queue) return;
-    var list = state.queue;
-    els.queue.textContent = '';
-    els.queue.classList.toggle('hidden', list.length === 0);
-    els.queueEmpty.classList.toggle('hidden', list.length > 0);
-    els.queueCount.textContent = list.length ? '(' + list.length + ')' : '';
-    els.btnClearQueue.disabled = list.length === 0;
-    var oldScroll = els.queue.scrollTop;
-    list.forEach(function (item, index) {
-      var row = document.createElement('div');
-      row.className = 'item-row queue-row' + (index === state.index ? ' current' : '');
-      var main = document.createElement('button');
-      main.type = 'button';
-      main.className = 'item-main';
-      main.setAttribute('aria-label', 'Play ' + item.title);
-      appendItemContent(main, item, index === state.index ? 'Now playing · ' : '');
-      main.addEventListener('click', function () {
-        switchToIndex(index, true, { userInitiated: true });
-      });
-      var remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'item-remove';
-      remove.textContent = '×';
-      remove.title = 'Remove from queue';
-      remove.setAttribute('aria-label', 'Remove ' + item.title + ' from queue');
-      remove.addEventListener('click', function (event) {
-        event.stopPropagation();
-        removeQueueItem(index);
-      });
-      row.appendChild(main);
-      row.appendChild(remove);
-      els.queue.appendChild(row);
-    });
-    els.queue.scrollTop = oldScroll;
-    updateTransport();
-  }
-
-  function makeThumbPlaceholder() {
-    var span = document.createElement('span');
-    span.className = 'thumb thumb-empty';
-    span.textContent = '▶';
-    span.setAttribute('aria-hidden', 'true');
-    return span;
-  }
-
-  function makeThumb(item) {
-    var url = item && typeof item.thumb === 'string' ? item.thumb.trim() : '';
-    if (!/^https:\/\//i.test(url)) return makeThumbPlaceholder();
-    var img = document.createElement('img');
-    img.className = 'thumb';
-    img.alt = '';
-    img.width = 112;
-    img.height = 63;
-    img.loading = 'lazy';
-    img.referrerPolicy = 'strict-origin-when-cross-origin';
-    img.addEventListener('error', function () {
-      if (img.parentNode) img.parentNode.replaceChild(makeThumbPlaceholder(), img);
-    });
-    img.src = url;
-    return img;
-  }
-
-  function appendItemContent(container, item, subPrefix) {
-    container.appendChild(makeThumb(item));
-    var text = document.createElement('span');
-    text.className = 'item-text';
-    var title = document.createElement('span');
-    title.className = 'item-title';
-    title.textContent = item.title || '(untitled)';
-    var sub = document.createElement('span');
-    sub.className = 'item-sub';
-    var channel = item.channelTitle || item.channelId || '';
-    var extra = item.live ? 'LIVE' : (item.upcoming ? 'UPCOMING' : '');
-    sub.textContent = (subPrefix || '') + channel + (extra ? (channel ? ' · ' : '') + extra : '');
-    text.appendChild(title);
-    text.appendChild(sub);
-    container.appendChild(text);
-  }
-
-  function createResultRow(item, onClick) {
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'item-row';
-    btn.title = item.title || '';
-    appendItemContent(btn, item, '');
-    btn.addEventListener('click', onClick);
-    return btn;
   }
 
   function persistSnapshot() {
@@ -422,7 +396,7 @@
     if (!raw || typeof raw !== 'object') return;
     var queue = [];
     if (Array.isArray(raw.queue)) {
-      for (var i = 0; i < raw.queue.length && queue.length < MAX_QUEUE_ITEMS; i++) {
+      for (var i = 0; i < raw.queue.length && queue.length < MAX_HISTORY_ITEMS; i++) {
         var item = sanitizeQueueItem(raw.queue[i]);
         if (item) queue.push(item);
       }
@@ -440,12 +414,44 @@
 
   function invalidateMoreFrom() {
     moreFromSeq++;
+    moreFromVideoId = '';
+    moreFromPromise = null;
+    moreFromHasContent = false;
+    moreFromItems = [];
+    moreFromLoadedFor = '';
     els.upnextSection.classList.add('hidden');
     els.upnext.textContent = '';
   }
 
+  /*
+   * Playback source: the list that started playback, used for autoplay when
+   * a video ends and for the next button. 'search' = last search result list;
+   * 'more' = "More from <channel>" uploads list (also used after restore,
+   * loaded lazily from the channel uploads API).
+   */
+  function bindSourceForItem(item, explicitSource) {
+    if (explicitSource && Array.isArray(explicitSource.items)) {
+      playbackSource = {
+        kind: explicitSource.kind === 'search' ? 'search' : 'more',
+        items: copySourceItems(explicitSource.items),
+        anchorVideoId: item.videoId
+      };
+      return;
+    }
+    if (playbackSource && Array.isArray(playbackSource.items) && playbackSource.items.length > 0) {
+      for (var i = 0; i < playbackSource.items.length; i++) {
+        if (playbackSource.items[i].videoId === item.videoId) {
+          playbackSource.anchorVideoId = item.videoId;
+          return;
+        }
+      }
+    }
+    playbackSource = { kind: 'more', items: [], anchorVideoId: item.videoId };
+  }
+
   function switchToIndex(index, autoplay, opts) {
     if (index < 0 || index >= state.queue.length) return;
+    playbackToken++;
     cancelSkip();
     clearPlayerError();
     clearAttention();
@@ -456,6 +462,8 @@
     lastPlayingVideoId = '';
     if (opts && opts.userInitiated) consecutiveSkips = 0;
     var item = state.queue[index];
+    bindSourceForItem(item, opts && opts.source);
+    viewMode = 'video';
     if (ytReady) {
       if (autoplay) {
         lastPlayerState = 3;
@@ -468,17 +476,19 @@
       }
     } else {
       pendingAction = autoplay ? 'play' : 'cue';
-      setStatus((autoplay ? 'Queued: ' : 'Cued: ') + item.title, '');
+      lastPlayerState = autoplay ? 3 : 5;
+      setStatus((autoplay ? 'Loading: ' : 'Cued: ') + item.title, '');
     }
-    renderQueue();
+    ensureMoreFrom(item);
     updateTransport();
-    updatePlayButton();
+    renderMode();
     saveState();
   }
 
-  function playNowAndQueue(rawItem) {
+  function playNowAndQueue(rawItem, sourceInfo, opts) {
     var item = sanitizeQueueItem(rawItem);
     if (!item) return;
+    var userInitiated = !(opts && opts.userInitiated === false);
     var existing = -1;
     for (var i = 0; i < state.queue.length; i++) {
       if (state.queue[i].videoId === item.videoId) {
@@ -487,73 +497,124 @@
       }
     }
     if (existing >= 0) {
-      switchToIndex(existing, true, { userInitiated: true });
+      switchToIndex(existing, true, { userInitiated: userInitiated, source: sourceInfo });
       return;
     }
-    if (state.queue.length >= MAX_QUEUE_ITEMS) {
-      showFooterNotice('Queue is full (max ' + MAX_QUEUE_ITEMS + ' items). Remove an item or clear the queue first.', 'warn');
-      return;
+    if (state.queue.length >= MAX_HISTORY_ITEMS) {
+      var removeCount = state.queue.length - MAX_HISTORY_ITEMS + 1;
+      state.queue.splice(0, removeCount);
+      if (state.index >= 0) state.index = Math.max(-1, state.index - removeCount);
     }
     state.queue.push(item);
-    switchToIndex(state.queue.length - 1, true, { userInitiated: true });
+    switchToIndex(state.queue.length - 1, true, { userInitiated: userInitiated, source: sourceInfo });
   }
 
-  function removeQueueItem(index) {
-    if (index < 0 || index >= state.queue.length) return;
-    var wasCurrent = index === state.index;
-    var wasActive = wasCurrent && (lastPlayerState === 1 || lastPlayerState === 3);
-    cancelSkip();
-    clearPlayerError();
-    state.queue.splice(index, 1);
-    if (state.queue.length === 0) {
-      state.index = -1;
-      state.positionSec = 0;
-      nextQueued = false;
-      lastPlayingVideoId = '';
-      if (ytReady) yt.stopVideo();
-      invalidateMoreFrom();
-      setStatus('Queue cleared.', '');
-      renderQueue();
-      updateTransport();
-      saveState();
-      return;
+  async function loadMoreItemsForSource(item) {
+    var src = playbackSource;
+    if (src && src.kind === 'more' && src.anchorVideoId === item.videoId && src.items.length > 0) {
+      return src.items;
     }
-    if (wasCurrent) {
-      var newIndex = Math.min(index, state.queue.length - 1);
-      var play = wasActive && !isHidden();
-      switchToIndex(newIndex, play, { userInitiated: true });
+    var items = await ensureMoreFrom(item);
+    if (playbackSource && playbackSource.kind === 'more' && playbackSource.anchorVideoId === item.videoId) {
+      if (playbackSource.items.length === 0 && items && items.length) {
+        playbackSource.items = copySourceItems(items);
+      }
+      if (playbackSource.items.length > 0) return playbackSource.items;
+    }
+    return items || [];
+  }
+
+  async function pickNextFromSource(item) {
+    if (!item) return null;
+    var items;
+    if (playbackSource && playbackSource.kind === 'search' && playbackSource.items.length > 0) {
+      items = playbackSource.items;
     } else {
-      if (index < state.index) state.index--;
-      renderQueue();
-      saveState();
+      items = await loadMoreItemsForSource(item);
+    }
+    if (!Array.isArray(items) || items.length === 0) return null;
+    var historyIds = {};
+    try {
+      var history = await store.loadHistory();
+      for (var h = 0; h < history.length; h++) {
+        if (history[h] && history[h].videoId) historyIds[history[h].videoId] = true;
+      }
+    } catch (err) {
+      // ignore history failures; still skip current/failed ids
+    }
+    var currentIndex = -1;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && items[i].videoId === item.videoId) {
+        currentIndex = i;
+        break;
+      }
+    }
+    var start = currentIndex >= 0 ? currentIndex + 1 : 0;
+    for (var j = start; j < items.length; j++) {
+      var cand = items[j];
+      if (!cand || !cand.videoId) continue;
+      if (cand.videoId === item.videoId) continue;
+      if (historyIds[cand.videoId]) continue;
+      if (failedVideoIds[cand.videoId]) continue;
+      return cand;
+    }
+    return null;
+  }
+
+  async function advanceToNextFromSource(opts) {
+    var item = currentItem();
+    if (!item) return false;
+    var token = playbackToken;
+    var startedIndex = state.index;
+    var startedVideoId = item.videoId;
+    try {
+      await refreshSettings();
+      if (playbackToken !== token || state.index !== startedIndex) return false;
+      var still = currentItem();
+      if (!still || still.videoId !== startedVideoId) return false;
+      var nextItem = await pickNextFromSource(item);
+      if (playbackToken !== token || state.index !== startedIndex) return false;
+      still = currentItem();
+      if (!still || still.videoId !== startedVideoId) return false;
+      if (!nextItem) {
+        if (opts && opts.statusIfNone) setStatus(opts.statusIfNone, 'warn');
+        return false;
+      }
+      var sourceInfo = playbackSource ? { kind: playbackSource.kind, items: playbackSource.items } : null;
+      playNowAndQueue(nextItem, sourceInfo, { userInitiated: !!(opts && opts.userInitiated) });
+      return true;
+    } catch (err) {
+      logError('advance failed: ' + errCode(err));
+      return false;
     }
   }
 
-  function clearQueue() {
+  function stopPlaybackForSearch() {
+    playbackToken++;
     cancelSkip();
     stopPolling();
+    clearAttention();
     clearPlayerError();
-    invalidateMoreFrom();
-    state.queue = [];
-    state.index = -1;
-    state.positionSec = 0;
+    pendingAction = null;
     nextQueued = false;
+    consecutiveSkips = 0;
     lastPlayingVideoId = '';
     lastPlayerState = -1;
+    state.positionSec = 0;
     if (ytReady) yt.stopVideo();
-    setStatus('Queue cleared.', '');
-    renderQueue();
     updateTransport();
     saveState();
   }
 
   function handleNext() {
     cancelSkip();
+    var item = currentItem();
+    if (!item) return;
     if (state.index + 1 < state.queue.length) {
       switchToIndex(state.index + 1, true, { userInitiated: true });
-    } else {
-      setStatus('End of queue.', 'warn');
+      return;
     }
+    advanceToNextFromSource({ userInitiated: true, statusIfNone: 'End of list.' });
   }
 
   function handlePrev() {
@@ -562,12 +623,22 @@
     if (!item) return;
     if (state.index > 0) {
       switchToIndex(state.index - 1, true, { userInitiated: true });
-    } else if (ytReady) {
+      return;
+    }
+    if (!ytReady) return;
+    viewMode = 'video';
+    var ps = yt.getPlayerState();
+    if (ps === 1 || ps === 2 || ps === 3) {
       yt.seekTo(0, true);
       setStatus('Restarted: ' + item.title, '');
-      if (lastPlayerState === 1 && !isHidden()) startPolling();
-      updateTransport();
+      if (ps === 1 && !isHidden()) startPolling();
+    } else {
+      lastPlayerState = 3;
+      yt.loadVideoById(item.videoId, 0);
+      setStatus('Replaying: ' + item.title, '');
     }
+    renderMode();
+    updateTransport();
   }
 
   async function togglePlay() {
@@ -584,26 +655,44 @@
     }
     var item = currentItem();
     if (!item) {
-      setStatus('No video queued. Search and click a result to play.', 'warn');
+      setStatus('Search and click a result to play.', 'warn');
       return;
     }
-    if (playerState === 0 || lastPlayerState === 0) {
-      await refreshSettings();
-      var stillCurrent = currentItem();
-      if (!stillCurrent || stillCurrent.videoId !== item.videoId) return;
-      var nextIndex = state.index + 1;
-      if (settings.autoplayNext && nextIndex < state.queue.length) {
-        switchToIndex(nextIndex, true, { userInitiated: true });
+    if (playerState === 2 || playerState === 5) {
+      playbackToken++;
+      viewMode = 'video';
+      lastPlayerState = playerState;
+      yt.playVideo();
+      setStatus('Playing: ' + item.title, '');
+      renderMode();
+      updateTransport();
+      return;
+    }
+    var token = ++playbackToken;
+    await refreshSettings();
+    if (playbackToken !== token) return;
+    var stillCurrent = currentItem();
+    if (!stillCurrent || stillCurrent.videoId !== item.videoId) return;
+    viewMode = 'video';
+    if (nextQueued) {
+      var nextItem = await pickNextFromSource(item);
+      if (playbackToken !== token) return;
+      var afterPick = currentItem();
+      if (!afterPick || afterPick.videoId !== item.videoId) return;
+      if (nextItem) {
+        nextQueued = false;
+        var sourceInfo = playbackSource ? { kind: playbackSource.kind, items: playbackSource.items } : null;
+        playNowAndQueue(nextItem, sourceInfo, { userInitiated: true });
         return;
       }
       nextQueued = false;
-      yt.loadVideoById(item.videoId, 0);
-      setStatus('Replaying: ' + item.title, '');
-      return;
     }
-    lastPlayerState = playerState;
-    yt.playVideo();
-    setStatus('Playing: ' + item.title, '');
+    nextQueued = false;
+    lastPlayerState = 3;
+    yt.loadVideoById(item.videoId, 0);
+    setStatus('Loading: ' + item.title, '');
+    renderMode();
+    updateTransport();
   }
 
   function toggleMute() {
@@ -668,13 +757,53 @@
     els.btnLoadMore.textContent = busy ? 'Loading…' : 'Load more (uses 1 search call)';
   }
 
+  function makeCardThumb(item) {
+    function placeholder() {
+      var span = document.createElement('span');
+      span.className = 'card-thumb card-thumb-empty';
+      span.textContent = '▶';
+      span.setAttribute('aria-hidden', 'true');
+      return span;
+    }
+    var url = item && typeof item.thumb === 'string' ? item.thumb.trim() : '';
+    if (!/^https:\/\//i.test(url)) return placeholder();
+    var img = document.createElement('img');
+    img.className = 'card-thumb';
+    img.alt = '';
+    img.width = 96;
+    img.height = 54;
+    img.loading = 'lazy';
+    img.referrerPolicy = 'strict-origin-when-cross-origin';
+    img.addEventListener('error', function () {
+      if (img.parentNode) img.parentNode.replaceChild(placeholder(), img);
+    });
+    img.src = url;
+    return img;
+  }
+
+  function createVideoCard(item, onClick) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'video-card';
+    var titleText = item.title || '(untitled)';
+    btn.setAttribute('aria-label', 'Play ' + titleText + (item.channelTitle ? ' — ' + item.channelTitle : ''));
+    btn.title = titleText + (item.channelTitle ? ' — ' + item.channelTitle : '');
+    btn.appendChild(makeCardThumb(item));
+    var title = document.createElement('span');
+    title.className = 'card-title';
+    title.textContent = titleText;
+    btn.appendChild(title);
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
   function renderResults() {
     if (!lastSearch) {
-      els.resultsSection.classList.add('hidden');
       els.results.textContent = '';
+      els.resultsSection.classList.add('hidden');
+      renderMode();
       return;
     }
-    els.resultsSection.classList.remove('hidden');
     els.resultsTitle.textContent = 'Results for "' + lastSearch.query + '"';
     els.resultsMeta.textContent = lastSearch.items.length + ' shown' + (lastSearch.cachedAny ? ' · cached' : '');
     els.results.textContent = '';
@@ -685,18 +814,19 @@
       els.results.appendChild(empty);
     } else {
       lastSearch.items.forEach(function (item) {
-        els.results.appendChild(createResultRow(item, function () {
-          playNowAndQueue(item);
+        els.results.appendChild(createVideoCard(item, function () {
+          playNowAndQueue(item, { kind: 'search', items: lastSearch.items });
         }));
       });
     }
     els.btnLoadMore.classList.toggle('hidden', !lastSearch.nextPageToken);
+    renderMode();
   }
 
   function handleSearchError(err) {
     var message = err && err.userMessage ? err.userMessage : 'Search failed. Try again.';
     if (err && (err.code === 'keyInvalid' || err.code === 'keyProblem')) {
-      showKeyPrompt('invalid');
+      keyStatus = 'invalid';
     }
     showSearchNotice(message, 'crit');
   }
@@ -723,7 +853,7 @@
       }
       var key = await getStoredKey();
       if (!key) {
-        showKeyPrompt('missing');
+        keyStatus = 'missing';
         showSearchNotice('Search needs a YouTube API key. Use Plugins → YouTube → Open settings to add one.', 'warn');
         return;
       }
@@ -760,8 +890,8 @@
       });
       lastSearch.nextPageToken = res.nextPageToken || null;
       if (typeof res.totalResults === 'number') lastSearch.totalResults = res.totalResults;
+      keyStatus = '';
       hideSearchNotice();
-      hideKeyPrompt();
       renderResults();
     } catch (err) {
       handleSearchError(err);
@@ -772,107 +902,129 @@
   }
 
   function showMoreFromMessage(item, message, tone) {
-    els.upnextSection.classList.remove('hidden');
+    moreFromHasContent = true;
     els.upnextTitle.textContent = 'More from ' + ((item && item.channelTitle) || 'channel');
     els.upnext.textContent = '';
     var div = document.createElement('div');
     div.className = 'upnext-message' + (tone ? ' text-' + tone : '');
     div.textContent = message;
     els.upnext.appendChild(div);
+    renderMode();
   }
 
   function renderMoreFromLoading(item) {
-    els.upnextSection.classList.remove('hidden');
+    moreFromHasContent = true;
     els.upnextTitle.textContent = 'More from ' + ((item && item.channelTitle) || 'channel');
     els.upnext.textContent = '';
     var div = document.createElement('div');
     div.className = 'upnext-message';
     div.textContent = 'Loading…';
     els.upnext.appendChild(div);
+    renderMode();
   }
 
   function renderMoreFrom(item, items, channelTitle) {
-    els.upnextSection.classList.remove('hidden');
+    moreFromHasContent = true;
     els.upnextTitle.textContent = 'More from ' + (channelTitle || (item && item.channelTitle) || 'channel');
     els.upnext.textContent = '';
-    if (!Array.isArray(items) || items.length === 0) {
+    var sanitized = [];
+    if (Array.isArray(items)) {
+      items.forEach(function (raw) {
+        var item2 = sanitizeQueueItem(raw);
+        if (item2) sanitized.push(item2);
+      });
+    }
+    moreFromItems = sanitized;
+    moreFromLoadedFor = item ? item.videoId : '';
+    if (playbackSource && playbackSource.kind === 'more' &&
+        item && playbackSource.anchorVideoId === item.videoId && playbackSource.items.length === 0) {
+      playbackSource.items = copySourceItems(sanitized);
+    }
+    if (sanitized.length === 0) {
       var div = document.createElement('div');
       div.className = 'upnext-message';
       div.textContent = 'No unwatched uploads found for this channel.';
       els.upnext.appendChild(div);
-      return;
+      renderMode();
+      return sanitized;
     }
-    items.forEach(function (raw) {
-      var item2 = sanitizeQueueItem(raw);
-      if (!item2) return;
-      els.upnext.appendChild(createResultRow(item2, function () {
-        playNowAndQueue(item2);
+    sanitized.forEach(function (item2) {
+      els.upnext.appendChild(createVideoCard(item2, function () {
+        playNowAndQueue(item2, { kind: 'more', items: sanitized });
       }));
     });
+    renderMode();
+    return sanitized;
   }
 
   function handleMoreFromError(err, item, channelTitle) {
     if (err && (err.code === 'keyInvalid' || err.code === 'keyProblem')) {
-      showKeyPrompt('invalid');
+      keyStatus = 'invalid';
     }
-    if (err && err.code === 'no_key') showKeyPrompt('missing');
+    if (err && err.code === 'no_key') keyStatus = 'missing';
     var message = err && err.userMessage ? err.userMessage : 'Could not load "More from ' + (channelTitle || 'channel') + '".';
     var tone = err && (err.code === 'quotaExceeded' || err.code === 'rateLimitExceeded' || err.code === 'network') ? 'warn' : 'crit';
     showMoreFromMessage(item, message, tone);
   }
 
-  async function ensureMoreFrom(item) {
+  function ensureMoreFrom(item) {
+    if (!item) return Promise.resolve([]);
+    if (moreFromVideoId === item.videoId && moreFromPromise) return moreFromPromise;
+    moreFromVideoId = item.videoId;
     var seq = ++moreFromSeq;
-    var videoId = item.videoId;
     renderMoreFromLoading(item);
-    var key = await getStoredKey();
-    if (seq !== moreFromSeq) return;
-    var channelId = item.channelId || '';
-    var channelTitle = item.channelTitle || '';
-    if (!key) {
-      showMoreFromMessage(item, 'Set a YouTube API key in Plugins → YouTube → Open settings to load "More from ' + (channelTitle || 'channel') + '".', 'warn');
-      return;
-    }
-    try {
-      if (!channelId) {
-        var meta = await api.getVideoMeta(key, videoId);
-        if (seq !== moreFromSeq) return;
-        if (meta) {
-          channelId = meta.channelId || '';
-          channelTitle = meta.channelTitle || channelTitle;
-          var current = currentItem();
-          if (current && current.videoId === videoId) {
-            current.channelId = channelId;
-            current.channelTitle = channelTitle;
-            current.live = !!meta.live || current.live;
-            current.upcoming = !!meta.upcoming || current.upcoming;
-            if (meta.thumb && !current.thumb) current.thumb = meta.thumb;
-            saveState();
-            renderQueue();
-            updateTransport();
+    var p = (async function () {
+      var key = await getStoredKey();
+      if (seq !== moreFromSeq) return [];
+      var channelId = item.channelId || '';
+      var channelTitle = item.channelTitle || '';
+      if (!key) {
+        showMoreFromMessage(item, 'Set a YouTube API key in Plugins → YouTube → Open settings to load "More from ' + (channelTitle || 'channel') + '".', 'warn');
+        return [];
+      }
+      try {
+        if (!channelId) {
+          var meta = await api.getVideoMeta(key, item.videoId);
+          if (seq !== moreFromSeq) return [];
+          if (meta) {
+            channelId = meta.channelId || '';
+            channelTitle = meta.channelTitle || channelTitle;
+            var current = currentItem();
+            if (current && current.videoId === item.videoId) {
+              current.channelId = channelId;
+              current.channelTitle = channelTitle;
+              current.live = !!meta.live || current.live;
+              current.upcoming = !!meta.upcoming || current.upcoming;
+              if (meta.thumb && !current.thumb) current.thumb = meta.thumb;
+              saveState();
+              updateTransport();
+            }
           }
         }
+        if (!channelId) {
+          showMoreFromMessage(item, 'Could not determine the channel for "More from".', 'warn');
+          return [];
+        }
+        var history = await store.loadHistory();
+        if (seq !== moreFromSeq) return [];
+        var excludeIds = history.map(function (entry) { return entry.videoId; });
+        var result = await api.getMoreFromChannel({
+          key: key,
+          channelId: channelId,
+          channelTitle: channelTitle,
+          currentVideoId: item.videoId,
+          excludeIds: excludeIds
+        });
+        if (seq !== moreFromSeq) return [];
+        return renderMoreFrom(item, result.items, result.channelTitle || channelTitle || 'channel');
+      } catch (err) {
+        if (seq !== moreFromSeq) return [];
+        handleMoreFromError(err, item, channelTitle);
+        return [];
       }
-      if (!channelId) {
-        showMoreFromMessage(item, 'Could not determine the channel for "More from".', 'warn');
-        return;
-      }
-      var history = await store.loadHistory();
-      if (seq !== moreFromSeq) return;
-      var excludeIds = history.map(function (entry) { return entry.videoId; });
-      var result = await api.getMoreFromChannel({
-        key: key,
-        channelId: channelId,
-        channelTitle: channelTitle,
-        currentVideoId: videoId,
-        excludeIds: excludeIds
-      });
-      if (seq !== moreFromSeq) return;
-      renderMoreFrom(item, result.items, result.channelTitle || channelTitle || 'channel');
-    } catch (err) {
-      if (seq !== moreFromSeq) return;
-      handleMoreFromError(err, item, channelTitle);
-    }
+    })();
+    moreFromPromise = p;
+    return p;
   }
 
   async function handlePlayingStarted(item) {
@@ -895,36 +1047,56 @@
     var item = currentItem();
     if (!item) {
       saveState();
+      renderMode();
       return;
     }
+    if (viewMode === 'search') {
+      saveState();
+      renderMode();
+      return;
+    }
+    var token = playbackToken;
     var startedVideoId = item.videoId;
-    var nextIndex = startedIndex + 1;
-    var hasNext = nextIndex < state.queue.length;
-    await refreshSettings();
-    if (state.index !== startedIndex) return;
-    var stillCurrent = currentItem();
-    if (!stillCurrent || stillCurrent.videoId !== startedVideoId) return;
-    var hiddenNow = isHidden();
-    if (hasNext) {
-      if (hiddenNow) {
-        nextQueued = true;
-        setStatus('Ended while collapsed — next queued: ' + state.queue[nextIndex].title + ' (no auto-advance while hidden)', 'warn');
-        saveState();
-        updatePlayButton();
+    try {
+      await refreshSettings();
+      if (playbackToken !== token || state.index !== startedIndex) return;
+      var stillCurrent = currentItem();
+      if (!stillCurrent || stillCurrent.videoId !== startedVideoId) return;
+      var nextItem = settings.autoplayNext ? await pickNextFromSource(item) : null;
+      if (playbackToken !== token || state.index !== startedIndex) return;
+      stillCurrent = currentItem();
+      if (!stillCurrent || stillCurrent.videoId !== startedVideoId) return;
+      if (nextItem) {
+        if (isHidden()) {
+          nextQueued = true;
+          setStatus('Ended while collapsed — next: ' + nextItem.title + ' (no auto-advance while hidden)', 'warn');
+          saveState();
+          updatePlayButton();
+          renderMode();
+          return;
+        }
+        var sourceInfo = playbackSource ? { kind: playbackSource.kind, items: playbackSource.items } : null;
+        playNowAndQueue(nextItem, sourceInfo, { userInitiated: false });
         return;
       }
-      if (settings.autoplayNext) {
-        switchToIndex(nextIndex, true, { userInitiated: false });
-        return;
+      nextQueued = false;
+      if (!settings.autoplayNext) {
+        setStatus('Ended: ' + item.title + ' — press ▶ to replay or ⏭ for next', '');
+      } else {
+        setStatus('Ended: ' + item.title, '');
       }
-      nextQueued = true;
-      setStatus('Ended — next queued: ' + state.queue[nextIndex].title + ' (press ⏭ or ▶)', 'warn');
-    } else {
+      saveState();
+      updatePlayButton();
+      updateTransport();
+      renderMode();
+    } catch (err) {
+      logError('ended handler failed: ' + errCode(err));
       nextQueued = false;
       setStatus('Ended: ' + item.title, '');
+      saveState();
+      updatePlayButton();
+      renderMode();
     }
-    saveState();
-    updatePlayButton();
   }
 
   function handlePlayerReady() {
@@ -941,6 +1113,7 @@
         lastPlayerState = 3;
         setStatus('Loading: ' + item.title, '');
         yt.loadVideoById(item.videoId, state.positionSec);
+        ensureMoreFrom(item);
       } else {
         lastPlayerState = 5;
         setStatus('Cued: ' + item.title + ' — press ▶ to play', '');
@@ -951,6 +1124,7 @@
       setStatus('Search YouTube and click a result to play.', '');
     }
     updateTransport();
+    renderMode();
   }
 
   function handleStateChange(playerState) {
@@ -973,14 +1147,16 @@
       }
       startPolling();
       updateTransport();
+      renderMode();
     } else if (playerState === 2) {
       stopPolling();
       if (item) {
         state.positionSec = Math.floor(yt.getCurrentTime());
         saveState();
-        setStatus('Paused: ' + item.title, '');
+        if (viewMode !== 'search') setStatus('Paused: ' + item.title, '');
       }
       updateTransport();
+      renderMode();
     } else if (playerState === 0) {
       stopPolling();
       state.positionSec = 0;
@@ -989,14 +1165,17 @@
       handleEnded();
     } else if (playerState === 3) {
       if (!isHidden()) startPolling();
-      if (item) setStatus('Buffering: ' + item.title, '');
+      if (item && viewMode !== 'search') setStatus('Buffering: ' + item.title, '');
       updateTransport();
+      renderMode();
     } else if (playerState === 5 || playerState === -1) {
       stopPolling();
-      if (item && !nextQueued) setStatus('Cued: ' + item.title + ' — press ▶ to play', '');
+      if (viewMode !== 'search' && item && !nextQueued) setStatus('Cued: ' + item.title + ' — press ▶ to play', '');
       updateTransport();
+      renderMode();
     } else {
       updateTransport();
+      renderMode();
     }
   }
 
@@ -1025,17 +1204,14 @@
       updatePlayButton();
       return;
     }
+    failedVideoIds[id] = true;
     if (isHidden()) {
       setStatus('Player error while collapsed — skip deferred until visible (press ⏭).', 'warn');
       updatePlayButton();
       return;
     }
-    if (state.index + 1 >= state.queue.length) {
-      updatePlayButton();
-      return;
-    }
     if (consecutiveSkips >= SKIP_LIMIT) {
-      setStatus('Stopped after skipping ' + SKIP_LIMIT + ' videos in a row — check your queue or connection.', 'warn');
+      setStatus('Stopped after skipping ' + SKIP_LIMIT + ' videos in a row — check your connection.', 'warn');
       updatePlayButton();
       return;
     }
@@ -1049,12 +1225,7 @@
       var current = currentItem();
       if (!current || current.videoId !== id) return;
       consecutiveSkips++;
-      var nextIndex = state.index + 1;
-      if (nextIndex < state.queue.length) {
-        switchToIndex(nextIndex, true, { userInitiated: false });
-      } else {
-        setStatus('No next item in queue.', 'warn');
-      }
+      advanceToNextFromSource({ userInitiated: false, statusIfNone: 'No next video available.' });
     }, SKIP_DELAY_MS);
     setStatus(message + ' Skipping in ' + Math.round(SKIP_DELAY_MS / 1000) + ' s…', 'warn');
     updatePlayButton();
@@ -1106,6 +1277,7 @@
       } else {
         updateTransport();
       }
+      renderMode();
     }
   }
 
@@ -1130,15 +1302,15 @@
     els.btnClearCache.disabled = true;
     try {
       var result = await store.clearCacheAndHistory();
-      moreFromSeq++;
-      els.upnextSection.classList.add('hidden');
-      els.upnext.textContent = '';
       lastSearch = null;
-      els.resultsSection.classList.add('hidden');
       els.results.textContent = '';
       els.resultsMeta.textContent = '';
+      els.resultsTitle.textContent = 'Results';
       hideSearchNotice();
-      showFooterNotice('Cache and history cleared (' + result.cacheRemoved + ' cache entries). Queue and settings kept.', 'ok');
+      invalidateMoreFrom();
+      renderResults();
+      renderMode();
+      showFooterNotice('Cache and history cleared (' + result.cacheRemoved + ' cache entries). Playback and settings kept.', 'ok');
       logInfo('cache & history cleared from main UI');
     } catch (err) {
       showFooterNotice('Could not clear cache & history: ' + errCode(err), 'crit');
@@ -1168,12 +1340,14 @@
     els.seek.addEventListener('change', handleSeekChange);
     els.searchForm.addEventListener('submit', function (event) {
       event.preventDefault();
+      viewMode = 'search';
+      stopPlaybackForSearch();
+      renderMode();
       runSearch(false);
     });
     els.btnLoadMore.addEventListener('click', function () {
       runSearch(true);
     });
-    els.btnClearQueue.addEventListener('click', clearQueue);
     els.btnClearCache.addEventListener('click', clearLocalData);
     els.btnWatch.addEventListener('click', function () {
       if (!watchUrl) return;
@@ -1206,20 +1380,25 @@
     els.volume.value = String(state.volume);
     els.seek.max = '0';
     els.seek.value = '0';
-    renderQueue();
-    updateTransport();
-    if (currentItem()) {
-      setStatus('Cued: ' + currentItem().title + ' — press ▶ to play', '');
+    viewMode = 'video';
+    var initialItem = currentItem();
+    if (initialItem) {
+      playbackSource = { kind: 'more', items: [], anchorVideoId: initialItem.videoId };
+      setStatus('Cued: ' + initialItem.title + ' — press ▶ to play', '');
     } else {
       setStatus('Search YouTube and click a result to play.', '');
     }
+    updateTransport();
+    renderMode();
+    if (initialItem) ensureMoreFrom(initialItem);
     store.purgeExpiredCache().catch(function () {});
     bridge.info().then(function (info) {
       if (info) logInfo('UI loaded ' + (info.id || 'youtube') + ' ' + (info.version || '') + ' (host ' + (info.hostVersion || '?') + ')');
     }).catch(function () {});
     getStoredKey().then(function (key) {
-      if (!key) showKeyPrompt('missing');
-      else hideKeyPrompt();
+      keyStatus = key ? '' : 'missing';
+      if (keyStatus) applyKeyPromptDom();
+      renderMode();
     });
     yt.init({
       onReady: handlePlayerReady,

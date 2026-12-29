@@ -145,7 +145,7 @@
           <span>Autoplay next when expanded (default on)</span>
         </label>
       </div>
-      <div class="option-help">When a video ends while the OSD is visible, continue to the next queue item. Never auto-advances while the OSD is collapsed/hidden.</div>
+      <div class="option-help">When a video ends while the OSD is visible, continue to the next video from the list that started playback (search results or “More from &lt;channel&gt;” uploads). Skips the current/recent/failed videos. Never auto-advances while the OSD is collapsed/hidden.</div>
     </div>
 
     <div class="option">
@@ -175,7 +175,7 @@
   <h2>Local data</h2>
   <div class="card">
     <p class="subtle">Clears cached YouTube API data (<span class="code">yt.cache.*</span>, including search results, channel/upload caches)
-      and playback history (<span class="code">yt.history.v1</span>). Your queue, playback state, options and API key are kept.
+      and playback history (<span class="code">yt.history.v1</span>). Your playback state/history, options and API key are kept.
       No video/audio content is ever stored — only IDs, titles, channel names, thumbnail URLs and timestamps.</p>
     <div class="actions">
       <button id="btn-clear-data" type="button">Clear cache &amp; history</button>

@@ -1,9 +1,9 @@
 {
   "id": "youtube",
   "name": "YouTube",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "apiVersion": "^2.0.0",
-  "description": "YouTube web plugin for DevOsd: search, queue, \"More from <channel>\", and a 336x200 embedded video player with audio and controls in the OSD.",
+  "description": "YouTube web plugin for DevOsd: search, \"More from <channel>\", and a 336x200 embedded video player with audio, compact 2-column cards, autoplay from the active list, and playback controls in the OSD.",
   "author": "milanpasic92",
   "license": "MIT",
   "homepage": "https://github.com/milanpasic92/dev-osd-plugin-youtube",

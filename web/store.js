@@ -2,7 +2,7 @@
  * Plugin storage model (bridge storage.get/set/remove only; no key enumeration).
  * Keys:
  *   yt.settings.v1        options saved by the settings page
- *   yt.state.v1           queue, current index, volume/muted, last position
+ *   yt.state.v1           internal playback history, current index, volume/muted, last position
  *   yt.history.v1         recently played metadata (ids/titles/timestamps only)
  *   yt.cache.index.v1     index of yt.cache.* keys + expiry (for purge/clear)
  *   yt.cache.*            API data caches (search 24h, channel id 30d, uploads 8h, video 7d)
