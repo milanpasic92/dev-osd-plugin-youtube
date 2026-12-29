@@ -365,12 +365,14 @@ web/
   results and from the More-from suggested uploads list, no auto-advance when the video ends
   while collapsed (then next plays the queued source item), prev/next history, the separate
   settings window showing v0.2.0, and no orphan `msedgewebview2.exe` processes after exit.
-  Search-result and More-from E2E runs used **only cached data already present in the isolated
-  test profile** (no Data API requests were made; cache `ts` values unchanged); no real API key
-  was sent to any API in this re-verification and no Credential Manager secret was created,
-  modified or deleted. The no-key/mode-switch/settings live run used an isolated test manifest
-  id `youtube-ux-test` (plugin code identical; no `youtube` secret present) so the real
-  `DevOsd:plugin:youtube:youtube_api_key` entry was never read for that run.
+  In the final captured runs, search-result and More-from E2E runs used **only cached data
+  already present in the isolated test profile** (no Data API requests were made; cache `ts`
+  values unchanged — see `flow-cached-assertions.log`, `flow-morefrom-assertions.log`,
+  `flow-hidden-assertions.log`). No Credential Manager secret was created, modified or deleted,
+  and the final captured runs made zero Data API requests. The no-key/mode-switch/settings live
+  run used an isolated test manifest id `youtube-ux-test` (plugin code identical; no `youtube`
+  secret present) so the real `DevOsd:plugin:youtube:youtube_api_key` entry was never read for
+  that run.
   Not verified live in 0.2.0: forced player-error auto-skip (1.5 s, max 3), `keyInvalid`
   response mapping, `pauseOnCollapse=true` pause, external-link browser launch, Clear cache &
   history click, real `search.list`/quota usage with a valid key, and Google Cloud key
