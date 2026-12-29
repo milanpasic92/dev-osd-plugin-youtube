@@ -241,7 +241,7 @@
       var result = await store.clearCacheAndHistory();
       var message = 'Cache and history cleared (' + result.cacheRemoved + ' cache entries' +
         (result.historyCleared ? ', history removed' : ', history already empty') +
-        '). Queue, state, options and API key kept.';
+        '). Playback state/history, options and API key kept.';
       showNotice(els.dataNotice, message, 'ok');
       logInfo('cache & history cleared from settings');
     } catch (err) {

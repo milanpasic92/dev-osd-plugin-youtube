@@ -132,7 +132,7 @@
     return {
       id: 'youtube',
       name: 'YouTube',
-      version: '0.1.0',
+      version: '0.2.0',
       origin: 'https://plugin.devosd.example',
       hostVersion: 'dev-mock',
       pluginApi: '2.0.0',

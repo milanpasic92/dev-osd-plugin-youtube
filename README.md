@@ -1,7 +1,9 @@
 # dev-osd-plugin-youtube
 
-YouTube web plugin for **DevOsd** (MIT) — search, queue, “More from &lt;channel&gt;”, and a
-336×200 mini embedded video player with audio and playback controls inside the OSD.
+YouTube web plugin for **DevOsd** (MIT) — search, “More from &lt;channel&gt;”, and a
+336×200 mini embedded video player with audio and playback controls inside a fixed 480 px
+OSD panel. Result and recommendation cards use a compact 2-column grid; autoplay continues
+from the list that started playback. Current plugin version: **0.2.0**.
 
 - Plugin id: `youtube`
 - Runtime: `web` (plain static HTML/JS/CSS package served in WebView2 by DevOsd at the virtual
@@ -33,15 +35,16 @@ for the same plugin id.
 
 After install:
 
-- The OSD section **YouTube** shows the plugin panel (player + controls + search + queue +
-  recommendations).
+- The OSD section **YouTube** shows the fixed 480 px plugin panel (player + controls +
+  status/title + compact search + result/recommendation area + footer). There is no visible queue
+  section.
 - **Plugins → YouTube → Open settings** opens the separate settings window (`web/settings.html`)
   for the API key and options. It does not navigate the player page away or destroy playback.
 
 ## API key setup
 
 Search and “More from &lt;channel&gt;” need a free YouTube Data API v3 key. Playback of an
-already-queued video is done by the IFrame player and does not call the Data API.
+already-loaded/selected video is done by the IFrame player and does not call the Data API.
 
 In DevOsd: **Plugins → YouTube → Open settings** → paste the key → **Save key** → **Test key**
 (`videos.list?part=id&id=M7lc1UVf-VE`, 1 quota unit).
@@ -72,42 +75,124 @@ key.
 
 ## Usage & controls
 
-- **Player:** official YouTube IFrame Player, fixed **336×200 px** inside the 336 px OSD content
-  width (RMF minimum player viewport 200×200). The YouTube player controls stay visible and
-  unmodified; the plugin never overlays anything on the player and never blocks/modifies ads or the
-  player. Our controls sit in a row **below** it.
-- **Controls below the player:** previous (⏮), play/pause (▶/⏸), next (⏭), mute (🔊/🔇), volume
-  slider, queue index (`3/12`), seek slider + time display. The seek slider is hidden/disabled for
-  live streams (`LIVE` is shown instead). The player's own controls are untouched.
-- **Search:** submit-only (no typeahead) using `search.list` with `part=snippet`, `type=video`,
-  `q`, `maxResults` from settings (default 10, range 5–25), `videoEmbeddable=true`, `safeSearch`,
-  `order=relevance`, and optional `regionCode`. Results show thumbnail, title and channel. Click a
-  result to play it immediately and add it to the queue. **Load more** paginates the last
-  submitted query (the search box is reset to that query) using `nextPageToken` and
-  costs one more search-bucket call. Identical queries are cached 24 h in host storage; API data
-  is kept at most 30 days.
-- **Queue:** own queue persisted in host bridge storage (`yt.state.v1`). Play/pause, next/prev,
-  click an item to jump, remove one item (×), clear queue. Queue index is shown in the controls.
-  On startup the last state (queue, index, volume/mute, position) is restored **cued/paused**, never
-  autoplayed.
-- **More from &lt;channel&gt;:** when a video starts playing (`PLAYING`), the plugin shows up to
-  5 unwatched uploads from the same channel (label **“More from &lt;channel&gt;”**), using
-  **zero `search.list` calls**:
-  1. get `channelId` from the search result/queue item, or `videos.list` (1 unit) if missing;
+### Panel layout (fixed 480 px)
+
+- The manifest keeps `section.height: 480` and the page is a fixed-height flex column, so the OSD
+  window/panel does **not** jump when content switches between video and search modes.
+- Top to bottom: **336×200 player** (unchanged; RMF minimum player viewport 200×200 — the YouTube
+  player controls stay visible and unmodified, the plugin never overlays anything on the player),
+  **one compact controls row** (previous ⏮, play/pause ▶/⏸, next ⏭, mute 🔊/🔇, volume slider,
+  current time, seek slider, total time), **status/title line**, optional player-error notice,
+  **compact search form** (always reachable, typable while a video plays), optional search
+  notice, the **content area** (key prompt in search mode, results or “More from” grid), and the
+  footer (ToS/Privacy links, Clear cache & history, settings hint).
+- Only the result / recommendation grids scroll internally; the panel height stays fixed. The
+  seek slider is hidden/disabled for live streams (`LIVE` is shown instead).
+- There is **no visible Queue UI** (no queue section, queue count, clear-queue button, queue list
+  or queue position). An internal playback history/state is still kept for prev/next and for
+  restoring the last state on load.
+
+### Video mode vs search mode
+
+- **Video mode** (a video is selected: playing, buffering, paused, cued, ended, or restored on
+  load): search results and browsing notices are hidden. The player, controls, status/title and
+  compact search input stay visible.
+- **`More from <channel>` placement:** shown in video mode only when no video is actively
+  playing/paused — i.e. initial/cued/restored state or after the video ended with no next item —
+  so the panel is not empty before/after playback. It is hidden while playing, buffering or
+  paused. Autoplay from More-from uses the same up-to-5 suggested uploads shown in that grid.
+- **Search mode:** submitting the search form (non-empty or empty submit) **stops playback**
+  with `stopVideo()` (not just pause), clears playback state/errors, switches to search mode and
+  shows the search results (or the no-key/error notice). **Load more** is visible only in search
+  mode.
+- Clicking a result card plays that video and returns to video mode (results hidden again).
+  Clicking a “More from” card does the same and sets the channel uploads list as the active
+  source list. Submitting another search stops playback again and returns to search mode.
+
+### Compact 2-column cards
+
+- Search results and “More from &lt;channel&gt;” items share the same compact **2-column grid**
+  within the 336 px content width (cards ~159 px wide; 5 px gap).
+- Each card: smaller 96×54 thumbnail on top (16:9 YouTube `medium`/`mqdefault` thumbnail scaled
+  down, no oversized images, aspect preserved), title below clamped to 2 lines. The whole card is
+  a keyboard-focusable `<button>` with an `aria-label` (“Play &lt;title&gt; — &lt;channel&gt;”)
+  and the channel name in the tooltip.
+- Result/recommendation lists scroll internally; the grids are keyboard-focusable
+  (`tabindex="0"`, `role="region"`) so keyboard users can scroll them, and the footer stays
+  visible.
+
+### Search
+
+- Submit-only (no typeahead) using `search.list` with `part=snippet`, `type=video`, `q`,
+  `maxResults` from settings (default 10, range 5–25), `videoEmbeddable=true`, `safeSearch`,
+  `order=relevance`, and optional `regionCode`. Click a result to play it immediately.
+- **Load more** paginates the last submitted query (the search box is reset to that query) using
+  `nextPageToken` and costs one more search-bucket call.
+- Identical queries are cached 24 h in host storage; API data is kept at most 30 days.
+
+### Internal history, prev/next and restore
+
+- Previous (⏮) navigates back through the internal playback history; at the first history entry
+  it restarts the current video from 0:00.
+- Next (⏭) moves forward in the internal history when available, otherwise picks the next item
+  from the active source list (same selection rules as autoplay: skip current, recently played
+  history ids and known-bad ids). If there is no next item it shows `End of list.`
+- The internal playback state (`yt.state.v1`: history items, current index, volume/mute, last
+  position) is persisted in host bridge storage. On load the last item is restored at its last
+  position **cued/paused** — never autoplayed — and the panel starts in video mode (More from
+  loads for that item).
+- History is capped at 60 items; the oldest entries are trimmed automatically (no queue-full
+  error).
+
+### Autoplay
+
+- When a video ends and `autoplayNext` is on (default), the plugin automatically plays the next
+  item from **the list that started playback**:
+  - **search results list** if the video was started from the search results grid;
+  - **“More from &lt;channel&gt;” suggested uploads list** if the video was started from that
+    grid or was restored on load: the up-to-5 suggested uploads shown for that channel
+    (channel uploads list fetched via `channels.list` + `playlistItems.list`, filtered to 5,
+    **0 search-bucket calls**). When those suggested items are exhausted, autoplay stays ended.
+- Before choosing, it skips the current video, recently played ids from playback history, and
+  known-bad ids that failed this session. Player errors skip to the following item with max **3
+  consecutive automatic skips**, then stop with a message. If no next item is available (or the
+  More-from suggested items are exhausted), the player stays ended and `More from` is shown
+  again.
+- **Never auto-advances while the OSD is collapsed/hidden** (`document.hidden` / visibility
+  signal). If a video ends while hidden, the next item is marked queued in the status line; after
+  expanding, press ▶ or ⏭ to continue (or the player stays ended).
+- When `autoplayNext` is off, ending leaves the video ended: ▶ replays the current video and ⏭
+  advances using the same source-list selection.
+- Collapse/expand keeps working as before; `pauseOnCollapse` (default `false`, ToS caveat below)
+  pauses when WebView2 reports the page hidden/collapsed.
+
+### More from &lt;channel&gt;
+
+- On starting a video (and for a restored/cued item), the plugin shows up to 5 unwatched uploads
+  from the same channel (label **“More from &lt;channel&gt;”**), using **zero `search.list`
+  calls**:
+  1. get `channelId` from the search result/history item, or `videos.list` (1 unit) if missing;
   2. `channels.list?part=contentDetails` → uploads playlist (cached 30 days);
   3. `playlistItems.list?part=snippet,contentDetails&maxResults=15` (cached 8 h), plus one
      `videos.list?part=status,snippet,contentDetails` (1 unit) to hide non-embeddable/private/
      upcoming uploads; failures fall back to the raw uploads list;
   4. filter out the current video and recently played videos (history), show up to 5.
-  Clicking a recommendation plays it now and adds it to the queue. “Find similar” is deferred
-  from v1 (no button; a clean seam is left in `web/api.js`).
-- **Errors:** player errors `2 / 5 / 100 / 101 / 150` show a message and auto-skip to the next
-  queue item after 1.5 s (max 3 automatic skips in a row; never while collapsed/hidden).
-  `101/150` also offer **Watch on YouTube** via the system browser. Error `153` shows a player
-  configuration/Referer error and is logged without auto-skipping. `onAutoplayBlocked` shows a
-  hint to press the plugin’s ▶ button below the player. API errors `keyInvalid`,
-  `ipRefererBlocked`, `accessNotConfigured`, `quotaExceeded`, `rateLimitExceeded` and
-  `keyExpired`/`keyDisabled` show clear messages (quota errors keep queue/playback working).
+- Clicking a recommendation plays it now, returns to video mode and sets this uploads list as the
+  active source list for autoplay/next. “Find similar” is deferred from v1 (no button; a clean
+  seam is left in `web/api.js`).
+
+### Errors
+
+- Player errors `2 / 5 / 100 / 101 / 150` show a message and auto-skip to the next item from the
+  active source list after 1.5 s (max 3 automatic skips in a row; never while collapsed/hidden;
+  failed ids are skipped afterwards). `101/150` also offer **Watch on YouTube** via the system
+  browser. Error `153` shows a player configuration/Referer error and is logged without
+  auto-skipping.
+- `onAutoplayBlocked` shows a hint to press the plugin’s ▶ button below the player.
+- API errors `keyInvalid`, `ipRefererBlocked`, `accessNotConfigured`, `quotaExceeded`,
+  `rateLimitExceeded` and `keyExpired`/`keyDisabled` show clear messages (quota errors keep
+  playback working). A missing/rejected key shows the key prompt in search mode; “More from”
+  shows its own inline message in video mode.
 - **Settings:** the settings window is opened from **Plugins → YouTube → Open settings**. The
   main page only shows a hint pointing there; it never navigates to `settings.html` during
   playback.
@@ -125,15 +210,16 @@ the manifest `settings` array is empty so there is no duplicate host-rendered fo
 | `resultsPerPage` | 5–25 | `10` | `search.list` `maxResults` |
 | `safeSearch` | `none` / `moderate` / `strict` | `moderate` | `search.list` `safeSearch` |
 | `regionCode` | `auto` or 2-letter code (`RS`, `US`, …) | `auto` | `auto` omits `regionCode` and lets YouTube infer from the network |
-| `autoplayNext` | boolean | `true` | auto-advance to the next queue item when a video ends while the OSD is visible; when off, ▶ after the end replays the current video and ⏭ advances to the next item |
+| `autoplayNext` | boolean | `true` | when a video ends while visible, continue to the next item from the list that started playback (search results or More from uploads); never while collapsed/hidden |
 | `pauseOnCollapse` | boolean | `false` | if on, pause playback when WebView2 reports the page hidden/collapsed |
-| `historySize` | 10–100 | `50` | played-item metadata kept to filter “More from” |
+| `historySize` | 10–100 | `50` | played-item metadata kept to filter “More from” and autoplay skips |
 
 Also on the settings page:
 
 - API key save / clear / **Test key** (status only, never the key).
 - **Clear cache & history** — removes only cached API data (`yt.cache.*`) and playback history
-  (`yt.history.v1`); queue, playback state, options and the API key are kept.
+  (`yt.history.v1`); internal playback state/history (`yt.state.v1`), options and the API key are
+  kept.
 - Short key-creation guide, `ipRefererBlocked` workaround, quota notes, ToS/Privacy links and
   the background-playback ToS caveat.
 
@@ -144,7 +230,7 @@ The main page footer also has **Clear cache & history**.
 | Key | Content | Lifetime |
 | --- | --- | --- |
 | `yt.settings.v1` | options above | until cleared/changed |
-| `yt.state.v1` | queue, current index, volume/muted, last position | until changed |
+| `yt.state.v1` | internal playback history (items), current index, volume/muted, last position (no visible queue UI) | until changed |
 | `yt.history.v1` | recently played `{videoId,title,channelId,channelTitle,ts}` (no media) | trimmed to `historySize`; removed by Clear |
 | `yt.cache.index.v1` | index of `yt.cache.*` keys + expiry | used for purge/clear |
 | `yt.cache.search.<hash>` | search result metadata + `nextPageToken` | 24 h |
@@ -157,25 +243,24 @@ No video or audio content is ever stored — only IDs, titles, channel names, th
 durations and timestamps. Expired cache entries are purged on startup, cache writes also prune
 expired entries and cap per-category cache entries (search 40 pages, uploads 40, video metadata
 80, channel ids 100) to stay well inside the host 1 MiB storage quota, and API data is capped at
-30 days. The bridge has no key-enumeration op, so
-cache entries are tracked in `yt.cache.index.v1` to make “Clear cache & history” remove every
-`yt.cache.*` entry.
+30 days. The bridge has no key-enumeration op, so cache entries are tracked in
+`yt.cache.index.v1` to make “Clear cache & history” remove every `yt.cache.*` entry.
 
 ## Quota model
 
 Google’s granular quota model changed 2026-06-01:
 
-- `search.list` has its own bucket: **100 calls/day**, 1 quota per call (each “Load more” page
-  is another call).
+- `search.list` has its own bucket: **100 calls/day**, 1 quota per call (each “Load more” page is
+  another call).
 - All other endpoints (`videos.list`, `channels.list`, `playlistItems.list`) share
   **10,000 units/day**, 1 unit each.
 - Quotas reset at **midnight Pacific Time**.
 
-The plugin spends **0 search-bucket calls** for “More from &lt;channel&gt;”. Starting a video
-costs at most a few units-bucket units on a cold cache (channel id, uploads playlist, embeddable
-filter, or video metadata if the channel id is unknown), and 0 while caches are warm. Identical
-search queries are cached for 24 h so re-running them does not spend quota. The API key is
-yours, so limits apply per your Google Cloud project.
+The plugin spends **0 search-bucket calls** for “More from &lt;channel&gt;” and for autoplay from
+it. Starting a video costs at most a few units-bucket units on a cold cache (channel id, uploads
+playlist, embeddable filter, or video metadata if the channel id is unknown), and 0 while caches
+are warm. Identical search queries are cached for 24 h so re-running them does not spend quota.
+The API key is yours, so limits apply per your Google Cloud project.
 
 ## Terms of Service, privacy & limitations
 
@@ -194,8 +279,8 @@ yours, so limits apply per your Google Cloud project.
   “background player” playback (playing while the player is not displayed on the screen the user
   is viewing), so this default carries ToS risk; enable **Pause when OSD collapses** if you want
   to pause on visibility loss. The plugin never auto-advances to a new video or auto-skips a
-  player error while the page is hidden/collapsed — it marks the next item as queued and waits
-  for you to expand/press next or play.
+  player error while the page is hidden/collapsed — it marks the next item in the status line and
+  waits for you to expand and press next/play.
 - **Visibility detection:** plugin model v2 does not define a host→plugin visibility event, so
   collapse detection uses `document.hidden` / `visibilitychange` (WebView2 reporting the hidden
   state) together with the host keeping the WebView2 alive with background playback flags. Live
@@ -221,23 +306,26 @@ yours, so limits apply per your Google Cloud project.
 ## Repository layout
 
 ```text
-devosd-plugin.json      Manifest v2 (id youtube, runtime web, entry web/index.html,
-                        settingsEntry web/settings.html, secret youtube_api_key,
-                        settings [], section title YouTube, height 480)
+devosd-plugin.json      Manifest v2 (id youtube, version 0.2.0, runtime web,
+                        entry web/index.html, settingsEntry web/settings.html,
+                        secret youtube_api_key, settings [], section title
+                        YouTube, height 480)
 LICENSE                 MIT (Copyright (c) 2026 milanpasic92)
 README.md               This file
 web/
-  index.html            Main panel: 336×200 player, controls below, search, queue, More from, ToS
+  index.html            Main panel: fixed 480 px layout (336×200 player, compact
+                        controls, status, search, results/More from, footer)
   settings.html         Separate settings page (API key guide/test, options, data, ToS)
   theme.css             Shared dark OSD palette (#121212/#abb2bf, ok/warn/crit, Consolas)
-  app.css               Main panel layout (336 px width, internal scrolling)
+  app.css               Main panel layout (336 px width, fixed height, internal list scroll)
   settings.css          Settings layout (resizable desktop window)
   dev-mock.js           DEV-ONLY window.devosd fallback when opened outside DevOsd
   bridge.js             Thin wrapper around window.devosd (documented bridge ops only)
   store.js              Bridge storage model, settings, history, cache index/purge/clear
   api.js                YouTube Data API v3 client, error mapping, caching, More-from logic
   yt.js                 YouTube IFrame Player API wrapper (336×200, events)
-  app.js                Main UI state machine, queue, player events, search, visibility
+  app.js                Main UI state machine: video/search modes, 2-col grids, internal
+                        playback history, source-list autoplay, player events, visibility
   settings.js           Settings page logic
 ```
 
@@ -262,13 +350,33 @@ web/
   git diff --check
   ```
 
-- **Verification status:** this repository was validated statically only (JSON/JS syntax, HTML
-  asset references, manifest rules, secret grep). The core DevOsd web runtime (plugin model v2,
-  WP2–WP4) is developed separately and was not runnable at implementation time; live checks
-  against DevOsd remain for integration: virtual-origin embed playback without error 153,
-  336×200 player inside the OSD, bridge storage/secrets/log/open_external, settings window
-  behaviour, collapse/visibility detection with `IsVisible=false`, background playback flags,
-  and actual Data API quota usage with a real key.
+- **Verification status (0.2.0):** static checks (manifest JSON + JSON Schema validation,
+  `node --check` on all JS, HTML local asset/ID references + focusable grid regions, UTF-8/encoding
+  scan, secret grep, `git diff --check`) and isolated live E2E against the prebuilt DevOsd core
+  0.3.0 (`dev-osd-0.3.0.exe`) with throwaway `APPDATA`/`LOCALAPPDATA` profiles. Evidence is kept
+  under `F:\OpenCodeWorkspace\tmp\yt-ux-evidence\final\reverify\` (captured transcripts:
+  `install.log`, `flow-cached.log`, `flow-morefrom.log`, `flow-hidden.log`, `flow-nokey.log`,
+  `flow-settings.log`, `static.log`, plus `*-assertions.log` and `r2-*.png` screenshots).
+  Live checks cover: install of the exact commit from `…/tree/feature/youtube-ux`, fixed 480 px
+  panel (336×480 page in the 360×607 OSD window in video and search modes), 336×200 player,
+  cued restore with More-from 2-column grid, playback progressing while collapsed/expanded,
+  search submit calling `stopVideo` and switching to the 2-column results grid (internal list
+  scrolling, footer unchanged), clicking a result returning to video mode, autoplay from search
+  results and from the More-from suggested uploads list, no auto-advance when the video ends
+  while collapsed (then next plays the queued source item), prev/next history, the separate
+  settings window showing v0.2.0, and no orphan `msedgewebview2.exe` processes after exit.
+  In the final captured runs, search-result and More-from E2E runs used **only cached data
+  already present in the isolated test profile** (no Data API requests were made; cache `ts`
+  values unchanged — see `flow-cached-assertions.log`, `flow-morefrom-assertions.log`,
+  `flow-hidden-assertions.log`). No Credential Manager secret was created, modified or deleted,
+  and the final captured runs made zero Data API requests. The no-key/mode-switch/settings live
+  run used an isolated test manifest id `youtube-ux-test` (plugin code identical; no `youtube`
+  secret present) so the real `DevOsd:plugin:youtube:youtube_api_key` entry was never read for
+  that run.
+  Not verified live in 0.2.0: forced player-error auto-skip (1.5 s, max 3), `keyInvalid`
+  response mapping, `pauseOnCollapse=true` pause, external-link browser launch, Clear cache &
+  history click, real `search.list`/quota usage with a valid key, and Google Cloud key
+  restriction setup.
 
 ## License
 

@@ -2,7 +2,7 @@
  * Plugin storage model (bridge storage.get/set/remove only; no key enumeration).
  * Keys:
  *   yt.settings.v1        options saved by the settings page
- *   yt.state.v1           queue, current index, volume/muted, last position
+ *   yt.state.v1           internal playback history, current index, volume/muted, last position
  *   yt.history.v1         recently played metadata (ids/titles/timestamps only)
  *   yt.cache.index.v1     index of yt.cache.* keys + expiry (for purge/clear)
  *   yt.cache.*            API data caches (search 24h, channel id 30d, uploads 8h, video 7d)
@@ -172,6 +172,14 @@
     return run;
   }
 
+  var cacheIndexQueue = Promise.resolve();
+
+  function withCacheIndexLock(task) {
+    var run = cacheIndexQueue.catch(function () {}).then(task);
+    cacheIndexQueue = run.catch(function () {});
+    return run;
+  }
+
   async function readCacheIndex() {
     var map = new Map();
     try {
@@ -278,63 +286,74 @@
       logWarn('cache write failed: ' + errCode(err));
       return null;
     }
-    var index = await readCacheIndex();
-    var expiredKeys = [];
-    index.forEach(function (itemExp, itemKey) {
-      if (itemKey !== key && (itemExp <= now || itemExp - now > MAX_API_CACHE_MS)) {
-        expiredKeys.push(itemKey);
+    await withCacheIndexLock(async function () {
+      try {
+        var index = await readCacheIndex();
+        var indexNow = Date.now();
+        var expiredKeys = [];
+        index.forEach(function (itemExp, itemKey) {
+          if (itemKey !== key && (itemExp <= indexNow || itemExp - indexNow > MAX_API_CACHE_MS)) {
+            expiredKeys.push(itemKey);
+          }
+        });
+        expiredKeys.forEach(function (itemKey) {
+          index.delete(itemKey);
+        });
+        if (expiredKeys.length > 0) await removeStorageKeys(expiredKeys);
+        index.set(key, exp);
+        var cappedKeys = enforceCacheCaps(index);
+        if (cappedKeys.length > 0) await removeStorageKeys(cappedKeys);
+        if (index.size > 500) {
+          var sorted = Array.from(index.entries()).sort(function (a, b) {
+            return a[1] - b[1];
+          });
+          var overflow = [];
+          while (sorted.length > 500) {
+            var dropped = sorted.shift();
+            index.delete(dropped[0]);
+            overflow.push(dropped[0]);
+          }
+          if (overflow.length > 0) await removeStorageKeys(overflow);
+        }
+        await writeCacheIndex(index);
+      } catch (err) {
+        logWarn('cache index update failed: ' + errCode(err));
       }
     });
-    expiredKeys.forEach(function (itemKey) {
-      index.delete(itemKey);
-    });
-    if (expiredKeys.length > 0) await removeStorageKeys(expiredKeys);
-    index.set(key, exp);
-    var cappedKeys = enforceCacheCaps(index);
-    if (cappedKeys.length > 0) await removeStorageKeys(cappedKeys);
-    if (index.size > 500) {
-      var sorted = Array.from(index.entries()).sort(function (a, b) {
-        return a[1] - b[1];
-      });
-      var overflow = [];
-      while (sorted.length > 500) {
-        var dropped = sorted.shift();
-        index.delete(dropped[0]);
-        overflow.push(dropped[0]);
-      }
-      if (overflow.length > 0) await removeStorageKeys(overflow);
-    }
-    await writeCacheIndex(index);
     return entry;
   }
 
   async function purgeExpiredCache() {
-    var index = await readCacheIndex();
-    var now = Date.now();
-    var expiredKeys = [];
-    index.forEach(function (exp, key) {
-      if (exp <= now || exp - now > MAX_API_CACHE_MS) expiredKeys.push(key);
+    return withCacheIndexLock(async function () {
+      var index = await readCacheIndex();
+      var now = Date.now();
+      var expiredKeys = [];
+      index.forEach(function (exp, key) {
+        if (exp <= now || exp - now > MAX_API_CACHE_MS) expiredKeys.push(key);
+      });
+      if (expiredKeys.length === 0) return 0;
+      expiredKeys.forEach(function (key) {
+        index.delete(key);
+      });
+      var removed = await removeStorageKeys(expiredKeys);
+      await writeCacheIndex(index);
+      return removed;
     });
-    if (expiredKeys.length === 0) return 0;
-    expiredKeys.forEach(function (key) {
-      index.delete(key);
-    });
-    var removed = await removeStorageKeys(expiredKeys);
-    await writeCacheIndex(index);
-    return removed;
   }
 
   async function clearAllCache() {
-    var index = await readCacheIndex();
-    var keys = Array.from(index.keys());
-    var removed = await removeStorageKeys(keys);
-    index.clear();
-    try {
-      await bridge.storage.remove(KEYS.cacheIndex);
-    } catch (err) {
-      logWarn('cache index remove failed: ' + errCode(err));
-    }
-    return removed;
+    return withCacheIndexLock(async function () {
+      var index = await readCacheIndex();
+      var keys = Array.from(index.keys());
+      var removed = await removeStorageKeys(keys);
+      index.clear();
+      try {
+        await bridge.storage.remove(KEYS.cacheIndex);
+      } catch (err) {
+        logWarn('cache index remove failed: ' + errCode(err));
+      }
+      return removed;
+    });
   }
 
   async function clearCacheAndHistory() {

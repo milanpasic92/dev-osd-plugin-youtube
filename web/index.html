@@ -21,9 +21,6 @@
       <button id="btn-next" type="button" class="control-btn" aria-label="Next" title="Next">⏭</button>
       <button id="btn-mute" type="button" class="control-btn" aria-label="Mute" title="Mute/Unmute">🔊</button>
       <input id="volume" type="range" min="0" max="100" step="1" value="100" aria-label="Volume" title="Volume">
-      <span id="queue-pos" aria-label="Queue position">0/0</span>
-    </div>
-    <div class="control-row seek-row">
       <span id="time-current">0:00</span>
       <input id="seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek" disabled>
       <span id="time-total">0:00</span>
@@ -37,52 +34,45 @@
     <button id="btn-watch" type="button" class="link-btn hidden">Watch on YouTube</button>
   </div>
 
-  <div id="key-prompt" class="notice warn hidden" role="status">
-    <strong id="key-prompt-title">YouTube API key needed</strong>
-    <div id="key-prompt-text"></div>
-    <div>Use <strong>Plugins → YouTube → Open settings</strong> to add or test your key (the setup guide is there). Playback and the queue still work without a key once a video is queued.</div>
-  </div>
-
   <form id="search-form" autocomplete="off">
     <input id="search-input" type="search" placeholder="Search YouTube" aria-label="Search YouTube" maxlength="200">
     <button id="search-btn" type="submit">Search</button>
   </form>
   <div id="search-notice" class="notice hidden" role="status"></div>
 
-  <section id="results-section" class="hidden">
-    <div class="section-head">
-      <span class="title-normal" id="results-title">Results</span>
-      <span id="results-meta"></span>
+  <div id="content">
+    <div id="key-prompt" class="notice warn hidden" role="status">
+      <strong id="key-prompt-title">YouTube API key needed</strong>
+      <div id="key-prompt-text"></div>
+      <div>Playback still works without a key once a video is loaded.</div>
     </div>
-    <div id="results" class="list"></div>
-    <button id="btn-load-more" type="button" class="hidden">Load more (uses 1 search call)</button>
-  </section>
 
-  <section id="upnext-section" class="hidden">
-    <div class="section-head">
-      <span class="title-normal" id="upnext-title">More from</span>
-    </div>
-    <div id="upnext" class="list"></div>
-  </section>
+    <section id="results-section" class="hidden">
+      <div class="section-head">
+        <span class="title-normal" id="results-title">Results</span>
+        <span id="results-meta"></span>
+      </div>
+      <div id="results" tabindex="0" role="region" aria-label="Search results"></div>
+      <button id="btn-load-more" type="button" class="hidden">Load more (uses 1 search call)</button>
+    </section>
 
-  <section id="queue-section">
-    <div class="section-head">
-      <span>Queue <span id="queue-count"></span></span>
-      <button id="btn-clear-queue" type="button" class="link-btn">Clear queue</button>
-    </div>
-    <div id="queue" class="list"></div>
-    <div id="queue-empty" class="empty">Queue is empty. Search and click a result to play.</div>
-  </section>
+    <section id="upnext-section" class="hidden">
+      <div class="section-head">
+        <span class="title-normal" id="upnext-title">More from</span>
+      </div>
+      <div id="upnext" tabindex="0" role="region" aria-label="More from channel"></div>
+    </section>
+  </div>
 
   <footer id="footer">
     <div class="footer-row">
       <span>Uses YouTube API Services.</span>
       <a class="ext-link" href="https://www.youtube.com/t/terms" data-external="https://www.youtube.com/t/terms">YouTube Terms of Service</a>
       <a class="ext-link" href="https://policies.google.com/privacy" data-external="https://policies.google.com/privacy">Google Privacy Policy</a>
+      <span class="text-muted">·</span>
+      <button id="btn-clear-cache" type="button" class="link-btn">Clear cache &amp; history</button>
     </div>
     <div class="footer-row">
-      <button id="btn-clear-cache" type="button" class="link-btn">Clear cache &amp; history</button>
-      <span class="text-muted">·</span>
       <span>Key &amp; options: Plugins → YouTube → Open settings</span>
     </div>
     <div id="footer-notice" class="notice hidden" role="status"></div>
