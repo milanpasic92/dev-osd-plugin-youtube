@@ -39,9 +39,8 @@
   var moreFromVideoId = '';
   var moreFromPromise = null;
   var moreFromHasContent = false;
-  var moreFromItems = [];
-  var moreFromLoadedFor = '';
   var searching = false;
+  var searchSeq = 0;
   var lastSearch = null;
   var seeking = false;
   var watchUrl = '';
@@ -417,8 +416,6 @@
     moreFromVideoId = '';
     moreFromPromise = null;
     moreFromHasContent = false;
-    moreFromItems = [];
-    moreFromLoadedFor = '';
     els.upnextSection.classList.add('hidden');
     els.upnext.textContent = '';
   }
@@ -585,6 +582,8 @@
       return true;
     } catch (err) {
       logError('advance failed: ' + errCode(err));
+      setStatus('Could not advance to the next video.', 'warn');
+      updatePlayButton();
       return false;
     }
   }
@@ -834,14 +833,16 @@
   }
 
   async function runSearch(isLoadMore) {
-    if (searching) return;
+    if (isLoadMore && searching) return;
     if (isLoadMore && (!lastSearch || !lastSearch.nextPageToken)) return;
+    var seq = ++searchSeq;
     searching = true;
     setSearchBusy(true);
     try {
       var inputQuery = (els.searchInput.value || '').trim().replace(/\s+/g, ' ');
       var query = isLoadMore ? lastSearch.query : inputQuery;
       if (!query) {
+        if (seq !== searchSeq) return;
         showSearchNotice('Enter a search query.', 'warn');
         return;
       }
@@ -851,9 +852,11 @@
         els.searchInput.value = lastSearch.query;
       } else {
         await refreshSettings();
+        if (seq !== searchSeq) return;
         requestOptions = pickSearchOptions(settings);
       }
       var key = await getStoredKey();
+      if (seq !== searchSeq) return;
       if (!key) {
         keyStatus = 'missing';
         showSearchNotice('Search needs a YouTube API key. Use Plugins → YouTube → Open settings to add one.', 'warn');
@@ -867,6 +870,7 @@
         settings: requestOptions
       });
       key = '';
+      if (seq !== searchSeq) return;
       if (!isLoadMore) {
         lastSearch = {
           query: query,
@@ -896,10 +900,13 @@
       hideSearchNotice();
       renderResults();
     } catch (err) {
+      if (seq !== searchSeq) return;
       handleSearchError(err);
     } finally {
-      searching = false;
-      setSearchBusy(false);
+      if (seq === searchSeq) {
+        searching = false;
+        setSearchBusy(false);
+      }
     }
   }
 
@@ -936,8 +943,6 @@
         if (item2) sanitized.push(item2);
       });
     }
-    moreFromItems = sanitized;
-    moreFromLoadedFor = item ? item.videoId : '';
     if (playbackSource && playbackSource.kind === 'more' &&
         item && playbackSource.anchorVideoId === item.videoId && playbackSource.items.length === 0) {
       playbackSource.items = copySourceItems(sanitized);

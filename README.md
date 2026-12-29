@@ -100,7 +100,7 @@ key.
 - **`More from <channel>` placement:** shown in video mode only when no video is actively
   playing/paused — i.e. initial/cued/restored state or after the video ended with no next item —
   so the panel is not empty before/after playback. It is hidden while playing, buffering or
-  paused. Autoplay still uses the channel uploads list internally.
+  paused. Autoplay from More-from uses the same up-to-5 suggested uploads shown in that grid.
 - **Search mode:** submitting the search form (non-empty or empty submit) **stops playback**
   with `stopVideo()` (not just pause), clears playback state/errors, switches to search mode and
   shows the search results (or the no-key/error notice). **Load more** is visible only in search
@@ -117,7 +117,9 @@ key.
   down, no oversized images, aspect preserved), title below clamped to 2 lines. The whole card is
   a keyboard-focusable `<button>` with an `aria-label` (“Play &lt;title&gt; — &lt;channel&gt;”)
   and the channel name in the tooltip.
-- Result/recommendation lists scroll internally; the footer stays visible.
+- Result/recommendation lists scroll internally; the grids are keyboard-focusable
+  (`tabindex="0"`, `role="region"`) so keyboard users can scroll them, and the footer stays
+  visible.
 
 ### Search
 
@@ -147,13 +149,15 @@ key.
 - When a video ends and `autoplayNext` is on (default), the plugin automatically plays the next
   item from **the list that started playback**:
   - **search results list** if the video was started from the search results grid;
-  - **“More from &lt;channel&gt;” uploads list** if the video was started from that grid or was
-    restored on load (the channel uploads list is fetched via `channels.list` +
-    `playlistItems.list`, **0 search-bucket calls**).
+  - **“More from &lt;channel&gt;” suggested uploads list** if the video was started from that
+    grid or was restored on load: the up-to-5 suggested uploads shown for that channel
+    (channel uploads list fetched via `channels.list` + `playlistItems.list`, filtered to 5,
+    **0 search-bucket calls**). When those suggested items are exhausted, autoplay stays ended.
 - Before choosing, it skips the current video, recently played ids from playback history, and
   known-bad ids that failed this session. Player errors skip to the following item with max **3
-  consecutive automatic skips**, then stop with a message. If no next item is available, the
-  player stays ended and `More from` is shown again.
+  consecutive automatic skips**, then stop with a message. If no next item is available (or the
+  More-from suggested items are exhausted), the player stays ended and `More from` is shown
+  again.
 - **Never auto-advances while the OSD is collapsed/hidden** (`document.hidden` / visibility
   signal). If a video ends while hidden, the next item is marked queued in the status line; after
   expanding, press ▶ or ⏭ to continue (or the player stays ended).
@@ -347,22 +351,30 @@ web/
   ```
 
 - **Verification status (0.2.0):** static checks (manifest JSON + JSON Schema validation,
-  `node --check` on all JS, HTML local asset/ID references, UTF-8/encoding scan, secret grep,
-  `git diff --check`) plus isolated live E2E against the prebuilt DevOsd core 0.3.0
-  (`dev-osd-0.3.0.exe`) with a throwaway `APPDATA` / `LOCALAPPDATA` profile and the plugin
-  installed from `…/tree/feature/youtube-ux`. Live checks cover: fixed 480 px panel (336×480 page
-  in the 360×607 OSD window in both video and search modes), 336×200 player, cued restore with
-  More-from 2-column grid, playback progressing while collapsed/expanded, search submit calling
-  `stopVideo` and switching to the 2-column results grid (internal list scrolling, footer
-  unchanged), clicking a result returning to video mode, autoplay from the search results list
-  and from the More-from channel uploads list, no auto-advance when the video ends while
-  collapsed (then next plays the queued source item), prev/next history navigation, the separate
-  settings window showing plugin v0.2.0, and no orphan `msedgewebview2.exe` processes after exit.
-  Not re-verified live in 0.2.0: a forced player-error auto-skip sequence (implementation carries
-  over the 1.5 s / max-3 skip logic adapted to the active source list), dummy/keyInvalid key
-  flows (not re-run to avoid altering the shared Credential Manager secret), `pauseOnCollapse=true`
-  live pause (code unchanged), external-link browser launch (not clicked), and actual Data API
-  quota usage over a day. Verify those with your own key and host build.
+  `node --check` on all JS, HTML local asset/ID references + focusable grid regions, UTF-8/encoding
+  scan, secret grep, `git diff --check`) and isolated live E2E against the prebuilt DevOsd core
+  0.3.0 (`dev-osd-0.3.0.exe`) with throwaway `APPDATA`/`LOCALAPPDATA` profiles. Evidence is kept
+  under `F:\OpenCodeWorkspace\tmp\yt-ux-evidence\final\reverify\` (captured transcripts:
+  `install.log`, `flow-cached.log`, `flow-morefrom.log`, `flow-hidden.log`, `flow-nokey.log`,
+  `flow-settings.log`, `static.log`, plus `*-assertions.log` and `r2-*.png` screenshots).
+  Live checks cover: install of the exact commit from `…/tree/feature/youtube-ux`, fixed 480 px
+  panel (336×480 page in the 360×607 OSD window in video and search modes), 336×200 player,
+  cued restore with More-from 2-column grid, playback progressing while collapsed/expanded,
+  search submit calling `stopVideo` and switching to the 2-column results grid (internal list
+  scrolling, footer unchanged), clicking a result returning to video mode, autoplay from search
+  results and from the More-from suggested uploads list, no auto-advance when the video ends
+  while collapsed (then next plays the queued source item), prev/next history, the separate
+  settings window showing v0.2.0, and no orphan `msedgewebview2.exe` processes after exit.
+  Search-result and More-from E2E runs used **only cached data already present in the isolated
+  test profile** (no Data API requests were made; cache `ts` values unchanged); no real API key
+  was sent to any API in this re-verification and no Credential Manager secret was created,
+  modified or deleted. The no-key/mode-switch/settings live run used an isolated test manifest
+  id `youtube-ux-test` (plugin code identical; no `youtube` secret present) so the real
+  `DevOsd:plugin:youtube:youtube_api_key` entry was never read for that run.
+  Not verified live in 0.2.0: forced player-error auto-skip (1.5 s, max 3), `keyInvalid`
+  response mapping, `pauseOnCollapse=true` pause, external-link browser launch, Clear cache &
+  history click, real `search.list`/quota usage with a valid key, and Google Cloud key
+  restriction setup.
 
 ## License
 

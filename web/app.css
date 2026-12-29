@@ -84,10 +84,12 @@ body {
 #time-current,
 #time-total {
   flex: none;
-  width: 36px;
+  min-width: 36px;
+  width: auto;
   text-align: center;
   color: var(--muted);
   font-size: 10px;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -234,6 +236,12 @@ body {
   gap: 5px;
   align-content: start;
   padding-bottom: 2px;
+}
+
+#results:focus-visible,
+#upnext:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 #results .empty,
