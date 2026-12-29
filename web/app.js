@@ -600,8 +600,10 @@
     consecutiveSkips = 0;
     lastPlayingVideoId = '';
     lastPlayerState = -1;
+    var hadItem = !!currentItem();
     state.positionSec = 0;
     if (ytReady) yt.stopVideo();
+    if (hadItem) setStatus('Playback stopped.', '');
     updateTransport();
     saveState();
   }

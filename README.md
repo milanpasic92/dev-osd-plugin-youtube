@@ -346,16 +346,23 @@ web/
   git diff --check
   ```
 
-- **Verification status (0.2.0):** static checks (manifest JSON/schema, `node --check` on all JS,
-  HTML asset/ID references, encoding, secret grep, `git diff --check`) plus isolated live E2E
-  against the prebuilt DevOsd core 0.3.0 (`dev-osd-0.3.0.exe`) with a throwaway `APPDATA` /
-  `LOCALAPPDATA` profile. Live checks cover the fixed 480 px panel, video/search mode switch with
-  `stopVideo`, 2-column card layout (with seeded/local fixture where no real API key is used),
-  source-list autoplay, collapse/expand and WebView2 teardown without touching the real profile.
-  Not verified live with a real Google API key: real `search.list` results, real `More from`
-  channel fetch quota usage, referrer-restricted key creation in Google Cloud Console, and
-  `IsVisible=false` vs `document.hidden` behaviour on every host build. Verify those with your
-  own key and host build.
+- **Verification status (0.2.0):** static checks (manifest JSON + JSON Schema validation,
+  `node --check` on all JS, HTML local asset/ID references, UTF-8/encoding scan, secret grep,
+  `git diff --check`) plus isolated live E2E against the prebuilt DevOsd core 0.3.0
+  (`dev-osd-0.3.0.exe`) with a throwaway `APPDATA` / `LOCALAPPDATA` profile and the plugin
+  installed from `…/tree/feature/youtube-ux`. Live checks cover: fixed 480 px panel (336×480 page
+  in the 360×607 OSD window in both video and search modes), 336×200 player, cued restore with
+  More-from 2-column grid, playback progressing while collapsed/expanded, search submit calling
+  `stopVideo` and switching to the 2-column results grid (internal list scrolling, footer
+  unchanged), clicking a result returning to video mode, autoplay from the search results list
+  and from the More-from channel uploads list, no auto-advance when the video ends while
+  collapsed (then next plays the queued source item), prev/next history navigation, the separate
+  settings window showing plugin v0.2.0, and no orphan `msedgewebview2.exe` processes after exit.
+  Not re-verified live in 0.2.0: a forced player-error auto-skip sequence (implementation carries
+  over the 1.5 s / max-3 skip logic adapted to the active source list), dummy/keyInvalid key
+  flows (not re-run to avoid altering the shared Credential Manager secret), `pauseOnCollapse=true`
+  live pause (code unchanged), external-link browser launch (not clicked), and actual Data API
+  quota usage over a day. Verify those with your own key and host build.
 
 ## License
 
