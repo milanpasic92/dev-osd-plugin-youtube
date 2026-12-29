@@ -202,7 +202,7 @@
     } else {
       els.keyPrompt.className = 'notice warn';
       els.keyPromptTitle.textContent = 'YouTube API key needed';
-      els.keyPromptText.textContent = 'Create a free key: Google Cloud Console → enable "YouTube Data API v3" → APIs & Services → Credentials → Create credentials → API key. Then open Plugins → YouTube → Open settings to save and test it.';
+      els.keyPromptText.textContent = 'Create a free key: Google Cloud Console → enable "YouTube Data API v3" → APIs & Services → Credentials → Create credentials → API key. Then add and test it in Plugins → YouTube → Open settings.';
     }
   }
 
